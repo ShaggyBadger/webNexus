@@ -26,6 +26,9 @@ ENV DJANGO_SETTINGS_MODULE=thejoshproject.settings_production \
 USER 10001:10001
 CMD ["gunicorn", "--bind", "0.0.0.0:8000", "thejoshproject.wsgi:application"]
 
+FROM postgres:17-alpine AS production-db
+COPY --chmod=0555 scripts/init-production-postgres.sh /docker-entrypoint-initdb.d/10-webnexus.sh
+
 FROM dependencies AS development
 COPY . /app
 COPY scripts/docker-entrypoint.sh /usr/local/bin/webnexus-entrypoint

@@ -68,7 +68,7 @@ production() {
         --env-file "$WEBNEXUS_COMPOSE_ENV" -f compose.production.yaml "$@"
 }
 
-production build web
+production build web db
 production up -d --wait db
 ```
 

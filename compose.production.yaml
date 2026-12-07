@@ -51,7 +51,10 @@ services:
       retries: 6
 
   db:
-    image: postgres:17-alpine
+    image: webnexus-postgres:${WEBNEXUS_RELEASE_SHA}
+    build:
+      context: .
+      target: production-db
     env_file:
       - ${WEBNEXUS_DB_ENV_FILE}
     environment:
@@ -59,7 +62,6 @@ services:
     restart: unless-stopped
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./scripts/init-production-postgres.sh:/docker-entrypoint-initdb.d/10-webnexus.sh:ro
     secrets:
       - postgres_admin_password
     healthcheck:
