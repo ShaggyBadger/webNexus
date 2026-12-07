@@ -1,0 +1,78 @@
+services:
+  web:
+    image: webnexus:${WEBNEXUS_RELEASE_SHA:?Set WEBNEXUS_RELEASE_SHA to the checked-out Git commit}
+    build:
+      context: .
+      target: production
+      args:
+        WEBNEXUS_RELEASE_SHA: ${WEBNEXUS_RELEASE_SHA}
+    env_file:
+      - ${WEBNEXUS_APP_ENV_FILE:?Set WEBNEXUS_APP_ENV_FILE to the private application env file}
+      - ${WEBNEXUS_DB_ENV_FILE:?Set WEBNEXUS_DB_ENV_FILE to the private database env file}
+    environment:
+      DJANGO_SETTINGS_MODULE: thejoshproject.settings_production
+    user: "${WEBNEXUS_APP_UID:-10001}:${WEBNEXUS_APP_GID:-10001}"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEBNEXUS_WEB_PORT:-18000}:8000"
+    volumes:
+      - type: bind
+        source: ${WEBNEXUS_DATA_DIR:?Set WEBNEXUS_DATA_DIR to the persistent data directory}/media
+        target: /app/media
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${WEBNEXUS_DATA_DIR}/staticfiles
+        target: /app/staticfiles
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${WEBNEXUS_DATA_DIR}/legacy-static
+        target: /app/legacy-static
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${WEBNEXUS_DATA_DIR}/logs
+        target: /app/logs
+        bind:
+          create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json, urllib.request; request = urllib.request.Request('http://localhost:8000/system/health/', headers={'X-Forwarded-Proto': 'https'}); assert json.load(urllib.request.urlopen(request, timeout=3))['db_status'] == 'DB_READY'"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  db:
+    image: postgres:17-alpine
+    env_file:
+      - ${WEBNEXUS_DB_ENV_FILE}
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    restart: unless-stopped
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-production-postgres.sh:/docker-entrypoint-initdb.d/10-webnexus.sh:ro
+    secrets:
+      - postgres_admin_password
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$${WEBNEXUS_DB_USER}" -d "$${WEBNEXUS_DB_NAME}"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+secrets:
+  postgres_admin_password:
+    file: ${WEBNEXUS_POSTGRES_ADMIN_PASSWORD_FILE:?Set WEBNEXUS_POSTGRES_ADMIN_PASSWORD_FILE to the private admin password file}
+
+volumes:
+  postgres_data:

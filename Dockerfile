@@ -1,4 +1,4 @@
-FROM python:3.13-slim-trixie
+FROM python:3.13-slim-trixie AS dependencies
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -15,6 +15,18 @@ COPY requirements.txt /tmp/requirements.txt
 RUN sed '/^mysqlclient==/d' /tmp/requirements.txt > /tmp/requirements-docker.txt \
     && pip install --no-cache-dir -r /tmp/requirements-docker.txt 'psycopg[binary]==3.2.12'
 
+FROM dependencies AS production
+RUN pip install --no-cache-dir 'gunicorn==27.0.1'
+COPY . /app
+ARG WEBNEXUS_RELEASE_SHA
+LABEL org.opencontainers.image.revision=$WEBNEXUS_RELEASE_SHA
+ENV DJANGO_SETTINGS_MODULE=thejoshproject.settings_production \
+    MPLCONFIGDIR=/tmp/webnexus-matplotlib \
+    GUNICORN_CMD_ARGS="--workers 1 --threads 4"
+USER 10001:10001
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "thejoshproject.wsgi:application"]
+
+FROM dependencies AS development
 COPY . /app
 COPY scripts/docker-entrypoint.sh /usr/local/bin/webnexus-entrypoint
 

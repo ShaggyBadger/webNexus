@@ -1,7 +1,8 @@
 import logging
 import time
-from django.http import JsonResponse
+from django.conf import settings
 from django.db import connection
+from django.http import JsonResponse
 
 # Tactical Logger
 logger = logging.getLogger("django.server")
@@ -28,7 +29,9 @@ def health_check(request):
     except Exception as e:
         status["status"] = "CRITICAL"
         status["db_status"] = "ERROR"
-        status["error_details"] = str(e)
-        logger.error(f"HEALTH_CHECK_FAILURE: Database heartbeat failed: {str(e)}")
+        if settings.DEBUG:
+            status["error_details"] = str(e)
+        logger.exception("HEALTH_CHECK_FAILURE: Database heartbeat failed")
+        return JsonResponse(status, status=503)
 
     return JsonResponse(status)

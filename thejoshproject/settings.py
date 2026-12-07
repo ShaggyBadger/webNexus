@@ -9,7 +9,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # We explicitly point to the .env file and use override=True to ensure
 # that settings in the .env file take precedence over shell environment variables,
 # preventing "stale" shell exports from breaking local development.
-if os.environ.get("DJANGO_SETTINGS_MODULE") != "thejoshproject.settings_docker":
+SETTINGS_MODULE = os.environ.get("DJANGO_SETTINGS_MODULE")
+if SETTINGS_MODULE not in (
+    "thejoshproject.settings_docker",
+    "thejoshproject.settings_production",
+):
     load_dotenv(BASE_DIR / ".env", override=True)
 
 # Quick-start development settings - unsuitable for production
@@ -61,12 +65,9 @@ WEATHER_PROVIDER_WINDOW_HOURS = int(
 # TACTICAL_BOOLEAN_PARSING:
 # Convert the environment string to a robust boolean.
 # Supports 'True', 'true', '1', 't', 'y', 'yes'.
-DEBUG = os.environ.get("DJANGO_DEBUG", "False").lower() in (
-    "true",
-    "1",
-    "t",
-    "y",
-    "yes",
+DEBUG = (
+    SETTINGS_MODULE != "thejoshproject.settings_production"
+    and os.environ.get("DJANGO_DEBUG", "False").lower() in ("true", "1", "t", "y", "yes")
 )
 
 # TACTICAL_DEBUG_RESET:
