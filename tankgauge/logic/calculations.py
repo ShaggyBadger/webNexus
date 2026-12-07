@@ -478,7 +478,7 @@ def determine_virtual_operating_mode(
 
     # 1. Find Readings
     readings = VeederReading.objects.filter(
-        ticket__store_id=store_id,
+        batch__store_id=store_id,
         tank_index=tank_index,
         fuel_type__name__iexact=fuel_type,
         acceptance_status="ACCEPTED",
@@ -489,7 +489,7 @@ def determine_virtual_operating_mode(
             "message": "No Veeder readings found for this tank/fuel combination.",
         }
 
-    latest = readings.order_by("-ticket__uploaded_at").first()
+    latest = readings.order_by("-batch__uploaded_at").first()
     if latest.volume is None or latest.ullage is None:
         return MODE_UNAVAILABLE, {
             "message": "Latest accepted Veeder reading has no capacity values.",
@@ -505,7 +505,7 @@ def determine_virtual_operating_mode(
             "message": "Veeder capacity could not be resolved.",
             "capacity_status": capacity_resolution.status,
         }
-    store = latest.ticket.store
+    store = latest.batch.store
     fuel_key = canonicalize_fuel(fuel_type)
 
     # 2. Check for existing active VirtualTankEstimation (Priority)
@@ -553,7 +553,7 @@ def determine_virtual_operating_mode(
         tank_index,
         total_capacity,
         observations,
-        latest_uploaded_at=latest.ticket.uploaded_at,
+        latest_uploaded_at=latest.batch.uploaded_at,
     )
 
     if estimation:

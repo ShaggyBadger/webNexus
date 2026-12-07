@@ -110,7 +110,7 @@ def closest_store_api(request):
                 "user_location_proxy": f"{store.city}, {store.state}",
                 "vapor_manifold": _resolve_vapor_manifold(store),
                 "veeder_readings": VeederReading.objects.filter(
-                    ticket__store=store
+                    batch__store=store
                 ).exists(),
             }
         )

@@ -37,7 +37,6 @@ class VeederReadingSerializer(serializers.ModelSerializer):
         decimal_places=3,
         min_value=Decimal("0"),
     )
-    confidence_score = serializers.FloatField(required=False, min_value=0, max_value=1)
 
     class Meta:
         model = VeederReading
@@ -56,12 +55,11 @@ class VeederReadingSerializer(serializers.ModelSerializer):
             "basis_status",
             "temp",
             "water",
-            "raw_line_text",
-            "confidence_score",
             "is_user_corrected",
         ]
         extra_kwargs = {
             "fuel_type": {"required": True},
+            "is_user_corrected": {"read_only": True},
         }
 
     def validate(self, attrs):

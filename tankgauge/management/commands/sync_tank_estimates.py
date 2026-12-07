@@ -95,15 +95,15 @@ class Command(BaseCommand):
         if not mapped_only:
             virtual_groups = (
                 VeederReading.objects.filter(
-                    ticket__store_id__in=store_ids,
+                    batch__store_id__in=store_ids,
                     acceptance_status="ACCEPTED",
                 )
-                .values("ticket__store_id", "fuel_type__name", "tank_index")
+                .values("batch__store_id", "fuel_type__name", "tank_index")
                 .distinct()
             )
 
             for group in virtual_groups:
-                store_id = group["ticket__store_id"]
+                store_id = group["batch__store_id"]
                 tank_index = group["tank_index"]
                 fuel_name = group["fuel_type__name"]
                 fuel_key = canonicalize_fuel(fuel_name)
@@ -124,18 +124,18 @@ class Command(BaseCommand):
                     continue
 
                 readings = VeederReading.objects.filter(
-                    ticket__store_id=store_id,
+                    batch__store_id=store_id,
                     tank_index=tank_index,
                     fuel_type__name__iexact=fuel_key,
                     acceptance_status="ACCEPTED",
-                ).select_related("ticket")
+                ).select_related("batch")
 
                 if not readings.exists():
                     continue
 
                 latest = readings.order_by(
-                    F("ticket__ticket_timestamp").desc(nulls_last=True),
-                    F("ticket__uploaded_at").desc(nulls_last=True),
+                    F("batch__ticket_timestamp").desc(nulls_last=True),
+                    F("batch__uploaded_at").desc(nulls_last=True),
                     F("created_at").desc(nulls_last=True),
                     F("id").desc(nulls_last=True),
                 ).first()
@@ -154,12 +154,12 @@ class Command(BaseCommand):
                 observations = [(float(r.height), float(r.volume)) for r in readings]
 
                 estimation = service.run_virtual_estimation(
-                    latest.ticket.store,
+                    latest.batch.store,
                     fuel_key,
                     tank_index,
                     total_capacity,
                     observations,
-                    latest_uploaded_at=latest.ticket.uploaded_at,
+                    latest_uploaded_at=latest.batch.uploaded_at,
                 )
 
                 if estimation:

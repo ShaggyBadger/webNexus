@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from atg.models import VeederReading, VeederTicket
+from atg.models import VeederReading, VeederReadingBatch
 from missionlog.models import FuelType
 from tankgauge.models import (
     Store,
@@ -44,9 +44,9 @@ class TankChartAPITests(TestCase):
             algorithm_version="1.0.0",
             is_active=True,
         )
-        ticket = VeederTicket.objects.create(store=store)
+        batch = VeederReadingBatch.objects.create(store=store)
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=1,
             fuel_type=fuel_type,
             volume=1200,

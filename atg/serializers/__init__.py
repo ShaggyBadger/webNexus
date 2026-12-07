@@ -1,3 +1,3 @@
 from .reading_serializers import VeederReadingSerializer
-from .ticket_serializers import VeederTicketSerializer
+from .batch_serializers import VeederReadingBatchInputSerializer
 from .store_serializers import StoreSerializer

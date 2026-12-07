@@ -48,7 +48,6 @@ urlpatterns = [
     path("missionlog/", include("missionlog.urls")),
     path("dms/", include("dms.urls")),
     path("atg/", include("atg.urls")),
-    path("feedback/", include("feedback.urls")),
     path("tankcharts/", include("tankcharts.urls")),
     path("payments/", include("payments.urls")),
     path("weather/", include("weather.urls")),

@@ -271,11 +271,11 @@ class Command(BaseCommand):
         }
         readings = (
             VeederReading.objects.filter(
-                ticket__store_id__in=store_ids,
+                batch__store_id__in=store_ids,
                 acceptance_status="ACCEPTED",
             )
-            .select_related("ticket", "fuel_type")
-            .order_by("ticket__uploaded_at", "id")
+            .select_related("batch", "fuel_type")
+            .order_by("batch__uploaded_at", "id")
         )
         readings_by_key = {}
         for reading in readings:
@@ -294,7 +294,7 @@ class Command(BaseCommand):
             if total_capacity <= 0:
                 continue
             key = (
-                reading.ticket.store_id,
+                reading.batch.store_id,
                 reading.tank_index,
                 canonicalize_fuel(reading.fuel_type.name),
             )
@@ -337,7 +337,7 @@ class Command(BaseCommand):
             mapping = mappings_by_key.get(candidate_key)
             recovered_record = {
                 "store_id": store_id,
-                "store_num": latest_reading.ticket.store.store_num,
+                "store_num": latest_reading.batch.store.store_num,
                 "tank_index": tank_index,
                 "fuel_type": fuel_type,
                 "tank_type_id": mapping.tank_type_id if mapping else None,
@@ -361,7 +361,7 @@ class Command(BaseCommand):
             recovered_tanks.append(
                 {
                     "store_id": store_id,
-                    "store_num": latest_reading.ticket.store.store_num,
+                    "store_num": latest_reading.batch.store.store_num,
                     "tank_index": tank_index,
                     "fuel_type": fuel_type,
                     "reading_count": len(reading_group),

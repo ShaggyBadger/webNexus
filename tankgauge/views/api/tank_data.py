@@ -225,14 +225,14 @@ class TankChartDataAPIView(APIView):
 
     def _get_scatter_points(self, mapping):
         readings = VeederReading.objects.filter(
-            ticket__store=mapping.store,
+            batch__store=mapping.store,
             tank_index=mapping.tank_index,
             fuel_type__name__iexact=mapping.fuel_type,
             height__isnull=False,
             volume__isnull=False,
-        ).select_related("ticket")
+        ).select_related("batch")
 
-        recent_readings = list(readings.order_by("-ticket__uploaded_at", "-id")[:5])
+        recent_readings = list(readings.order_by("-batch__uploaded_at", "-id")[:5])
         if len(recent_readings) < 5:
             selected_readings = recent_readings
         else:
@@ -246,7 +246,7 @@ class TankChartDataAPIView(APIView):
                 reading.id: reading
                 for reading in VeederReading.objects.filter(
                     id__in=random_ids
-                ).select_related("ticket")
+                ).select_related("batch")
             }
             random_readings = [
                 random_readings_by_id[reading_id]
@@ -262,8 +262,8 @@ class TankChartDataAPIView(APIView):
                     "inches": float(reading.height),
                     "gallons": float(reading.volume),
                     "date": (
-                        reading.ticket.uploaded_at.isoformat()
-                        if reading.ticket and reading.ticket.uploaded_at
+                        reading.batch.uploaded_at.isoformat()
+                        if reading.batch and reading.batch.uploaded_at
                         else None
                     ),
                 }
@@ -273,7 +273,7 @@ class TankChartDataAPIView(APIView):
     def _get_veeder_reading_count(self, mapping):
         """Return the full count represented by the sampled chart points."""
         return VeederReading.objects.filter(
-            ticket__store=mapping.store,
+            batch__store=mapping.store,
             tank_index=mapping.tank_index,
             fuel_type__name__iexact=mapping.fuel_type,
             height__isnull=False,

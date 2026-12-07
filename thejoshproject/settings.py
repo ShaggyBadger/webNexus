@@ -9,24 +9,17 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # We explicitly point to the .env file and use override=True to ensure
 # that settings in the .env file take precedence over shell environment variables,
 # preventing "stale" shell exports from breaking local development.
-load_dotenv(BASE_DIR / ".env", override=True)
+if os.environ.get("DJANGO_SETTINGS_MODULE") != "thejoshproject.settings_docker":
+    load_dotenv(BASE_DIR / ".env", override=True)
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
-ATG_REMOTE_OCR_KEY = os.environ.get("ATG_REMOTE_OCR_KEY")
 STRIPE_BINDER_PAYMENT_LINK_URL = os.environ.get(
     "STRIPE_BINDER_PAYMENT_LINK_URL", ""
 ).strip()
-ATG_REMOTE_OCR_ENABLED = os.environ.get("ATG_REMOTE_OCR_ENABLED", "False").lower() in (
-    "true",
-    "1",
-    "t",
-    "y",
-    "yes",
-)
 TANKGAUGE_ENABLE_GENERATED_CHART_FALLBACK = os.environ.get(
     "TANKGAUGE_ENABLE_GENERATED_CHART_FALLBACK", "False"
 ).lower() in ("true", "1", "t", "y", "yes")
@@ -62,12 +55,6 @@ WEATHER_PROVIDER_MAX_ATTEMPTS = int(
 )
 WEATHER_PROVIDER_WINDOW_HOURS = int(
     os.environ.get("WEATHER_PROVIDER_WINDOW_HOURS", "24")
-)
-
-# FEEDBACK_MAX_METADATA_BYTES:
-# Maximum serialized JSON size accepted for feedback page metadata payloads.
-FEEDBACK_MAX_METADATA_BYTES = int(
-    os.environ.get("FEEDBACK_MAX_METADATA_BYTES", "16384")
 )
 
 # SECURITY WARNING: don't run with debug turned on in production!
@@ -122,7 +109,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "dms",
     "atg",
-    "feedback",
+    "feedback",  # Retains the migration history for the retired feedback widget.
     "tankcharts",
     "weather",
     "genericcharts",
@@ -151,7 +138,6 @@ JAZZMIN_SETTINGS = {
         "siteintel",
         "missionlog",
         "tankcharts",
-        "feedback",
         "weather",
         "accounts",
         "auth",
@@ -452,10 +438,6 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "dms.exceptions.dms_exception_handler",
     "DEFAULT_THROTTLE_RATES": {
         "weather_current": os.environ.get("WEATHER_CURRENT_THROTTLE_RATE", "30/min"),
-        "feedback_initiate": os.environ.get(
-            "FEEDBACK_THROTTLE_INITIATE_RATE", "30/min"
-        ),
-        "feedback_submit": os.environ.get("FEEDBACK_THROTTLE_SUBMIT_RATE", "20/min"),
         "chart_email_anon": os.environ.get("CHART_EMAIL_ANON_THROTTLE", "5/min"),
         "chart_email_user": os.environ.get("CHART_EMAIL_USER_THROTTLE", "10/min"),
     },

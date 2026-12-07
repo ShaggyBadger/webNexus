@@ -33,13 +33,74 @@ structure, public contracts, or maintenance procedures change. Do not turn it
 into a duplicate of the project-wide conventions; document only app-specific
 knowledge and link back here or to `instructions/` when appropriate.
 
-## Development Commands
+## Run webNexus locally
+
+Install Docker with Compose, Python 3, `flock`, and the OpenSSH and rsync
+clients. From the repository root, run:
 
 ```bash
-python manage.py build
-python manage.py test
-black .
-python manage.py makemigrations --check --dry-run
+./scripts/init.sh
+```
+
+Open http://localhost:8000 and sign in with the local admin created during setup.
+Django runs against PostgreSQL in Compose. The database port stays inside the
+Compose network. Source edits reload in the web container. Local emails appear
+in the web container logs. Live checkout is disabled.
+
+Run `./scripts/init.sh --reset-admin-password` to change the password for
+`webnexus-local-admin`.
+
+### Refresh from Linode
+
+Run the refresh on the laptop. Create `.webnexus-local/refresh.json` with your own
+SSH destination and the absolute path to the checkout on Linode:
+
+```json
+{
+  "ssh_target": "your-ssh-host-alias",
+  "remote_root": "/path/to/server/checkout"
+}
+```
+
+If you already have an SSH session with a control socket, you can add
+`"ssh_control": "~/.ssh/your-control-socket"`. Otherwise the script opens its own
+SSH session and prompts if needed. Test your normal SSH login first so the
+server is already in your known hosts.
+
+```bash
+./scripts/refresh-from-linode.sh
+```
+
+The script reads the live MySQL database and uploads over SSH. It checks the
+new PostgreSQL database and media before switching both together. A successful
+refresh replaces edits you made to local records and uploads. Your source code
+edits stay in place. The first run copies all uploads, and later runs transfer
+only changes. The refresh also copies the site images that exist only on the
+deployed server. Keep room for the active copy, the preceding copy, and a staging
+copy while the refresh runs.
+
+The script prints the path to a private report under `.webnexus-local/reports/`.
+Files already missing on Linode are listed in that report. If a transfer,
+migration, or health check fails, fix the reported issue and retry. A failed
+refresh keeps the prior working copy. If a switch is interrupted, the next run
+recovers the prior working copy first.
+
+```bash
+./scripts/refresh-from-linode.sh --rollback
+```
+
+Rollback switches to the preceding local copy and works without SSH. If the
+previous database predates a schema change, use the matching application
+version. Keep `.webnexus-local/` private. It contains data, files, and local
+credentials.
+
+## Development commands
+
+```bash
+docker compose run --rm --no-deps web python manage.py check
+docker compose run --rm --no-deps web python manage.py test
+docker compose run --rm --no-deps web python manage.py makemigrations --check --dry-run
+docker compose run --rm --no-deps web black .
 ```
 
 Use focused tests during development, then run the broadest practical

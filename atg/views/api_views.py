@@ -3,8 +3,7 @@ from statistics import median
 from uuid import uuid4
 
 from django.db.models import Avg, Count, ExpressionWrapper, F, FloatField, Q
-from django.utils import timezone
-from django.utils.dateparse import parse_datetime
+from rest_framework.parsers import JSONParser
 from rest_framework.views import APIView
 from rest_framework import viewsets, permissions, status, serializers
 from rest_framework.response import Response
@@ -22,13 +21,13 @@ from tankgauge.models import (
     TankEstimation,
     VirtualTankEstimation,
 )
-from ..models import VeederTicket, VeederReading
+from ..models import VeederReading
 from ..serializers import (
-    VeederTicketSerializer,
+    VeederReadingBatchInputSerializer,
     VeederReadingSerializer,
     StoreSerializer,
 )
-from ..services import VeederUploadService
+from ..services import save_reading_batch
 from ..services.reading_preflight import ReadingPreflightService
 
 
@@ -61,225 +60,35 @@ class StoreViewSet(viewsets.ReadOnlyModelViewSet):
         return queryset.order_by("store_num", "id")[:10]
 
 
-class VeederQuickCaptureAPIView(APIView):
-    """Accept image-first Veeder ticket capture from TankGauge without full ingest."""
+class VeederReadingBatchCreateAPIView(APIView):
+    """Accept a batch of manually entered, preflight-validated tank readings."""
 
-    permission_classes = [permissions.AllowAny]
-
-    @staticmethod
-    def _trace_id() -> str:
-        return str(uuid4())
-
-    def _error(self, *, code: str, message: str, status_code: int, details=None):
-        return Response(
-            {
-                "error": {
-                    "code": code,
-                    "message": message,
-                    "details": details or {},
-                    "trace_id": self._trace_id(),
-                }
-            },
-            status=status_code,
-        )
-
-    @staticmethod
-    def _resolve_store(*, store_num_raw: str, riso_num_raw: str):
-        if store_num_raw and store_num_raw.isdigit():
-            store = Store.objects.filter(store_num=int(store_num_raw)).first()
-            if store:
-                return store
-
-        if riso_num_raw and riso_num_raw.isdigit():
-            store = Store.objects.filter(riso_num=int(riso_num_raw)).first()
-            if store:
-                return store
-
-        return None
+    permission_classes = [permissions.IsAdminUser]
+    parser_classes = [JSONParser]
 
     def post(self, request):
-        image = request.FILES.get("image")
-        if not image:
-            return self._error(
-                code="missing_image",
-                message="Ticket image is required.",
-                status_code=status.HTTP_400_BAD_REQUEST,
-            )
-
-        store_num_raw = f"{request.data.get('store_num', '')}".strip()
-        riso_num_raw = f"{request.data.get('riso_num', '')}".strip()
-        store = self._resolve_store(
-            store_num_raw=store_num_raw, riso_num_raw=riso_num_raw
-        )
-
-        ticket_timestamp_raw = f"{request.data.get('ticket_timestamp', '')}".strip()
-        ticket_timestamp = None
-        if ticket_timestamp_raw:
-            ticket_timestamp = parse_datetime(ticket_timestamp_raw)
-            if ticket_timestamp is None:
-                return self._error(
-                    code="invalid_ticket_timestamp",
-                    message="Ticket timestamp is invalid.",
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    details={"ticket_timestamp": ticket_timestamp_raw},
-                )
-            if timezone.is_naive(ticket_timestamp):
-                ticket_timestamp = timezone.make_aware(
-                    ticket_timestamp,
-                    timezone.get_current_timezone(),
-                )
-
-        notes = f"{request.data.get('notes', '')}".strip()
-
+        serializer = VeederReadingBatchInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
-            ticket = VeederUploadService.process_quick_capture_submission(
-                user=request.user,
-                store=store,
-                image=image,
-                ticket_timestamp=ticket_timestamp,
-                notes=notes,
-            )
-        except ValueError as exc:
-            message = str(exc)
-            if "maximum allowed size" in message:
-                return self._error(
-                    code="file_too_large",
-                    message=message,
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    details={
-                        "max_upload_size_bytes": VeederUploadService.QUICK_CAPTURE_MAX_UPLOAD_SIZE_BYTES
-                    },
-                )
-            if "Unsupported ticket image type" in message:
-                return self._error(
-                    code="unsupported_mime_type",
-                    message=message,
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    details={
-                        "allowed_mime_types": sorted(
-                            VeederUploadService.QUICK_CAPTURE_ALLOWED_MIME_TYPES
-                        )
-                    },
-                )
-            return self._error(
-                code="quick_capture_validation_error",
-                message=message,
-                status_code=status.HTTP_400_BAD_REQUEST,
-            )
-        except Exception:
-            return self._error(
-                code="quick_capture_failed",
-                message="Unable to submit ticket image right now.",
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
+            batch = save_reading_batch(user=request.user, **serializer.validated_data)
+        except ValueError as error:
+            raise serializers.ValidationError({"error": str(error)}) from error
         return Response(
-            {
-                "status": "success",
-                "data": {
-                    "ticket_id": ticket.id,
-                    "store": {
-                        "store_pk": ticket.store.id if ticket.store else None,
-                        "store_num": ticket.store.store_num if ticket.store else None,
-                        "name": ticket.store.store_name if ticket.store else None,
-                    },
-                    "uploaded_at": (
-                        ticket.uploaded_at.isoformat() if ticket.uploaded_at else None
-                    ),
-                    "requires_review": True,
-                },
-                "meta": {"trace_id": self._trace_id()},
-            },
+            {"id": batch.id, "uploaded_at": batch.uploaded_at.isoformat()},
             status=status.HTTP_201_CREATED,
         )
 
 
-class VeederTicketViewSet(viewsets.ModelViewSet):
+class VeederReadingViewSet(viewsets.ReadOnlyModelViewSet):
     """
     TACTICAL API:
-    Manage Veeder Tickets and their associated readings.
-    Supports monolithic creation via the Service Layer.
-    """
-
-    queryset = VeederTicket.objects.all().prefetch_related("readings")
-    serializer_class = VeederTicketSerializer
-    permission_classes = [permissions.IsAdminUser]
-
-    def perform_create(self, serializer):
-        """
-        Redirect creation to the Service Layer for monolithic processing.
-        """
-        # We try to get readings from JSON string first (preferred for multipart)
-        # then fallback to direct list (standard JSON API).
-        readings_json = self.request.data.get("readings_json")
-        if readings_json:
-            try:
-                readings_data = json.loads(readings_json)
-            except (ValueError, TypeError):
-                readings_data = []
-        else:
-            readings_data = self.request.data.get("readings", [])
-
-        preflight_tokens_json = self.request.data.get("preflight_tokens_json")
-        if preflight_tokens_json:
-            try:
-                preflight_tokens = json.loads(preflight_tokens_json)
-            except (ValueError, TypeError):
-                preflight_tokens = []
-        else:
-            preflight_tokens = self.request.data.get("preflight_tokens", [])
-
-        if not isinstance(preflight_tokens, list):
-            preflight_tokens = []
-
-        preflight_override_reasons_raw = self.request.data.get(
-            "preflight_override_reasons_json"
-        )
-        if preflight_override_reasons_raw:
-            try:
-                preflight_override_reasons = json.loads(preflight_override_reasons_raw)
-            except (ValueError, TypeError):
-                preflight_override_reasons = {}
-        else:
-            preflight_override_reasons = self.request.data.get(
-                "preflight_override_reasons", {}
-            )
-
-        if not isinstance(preflight_override_reasons, dict):
-            preflight_override_reasons = {}
-
-        # We handle the creation manually via service to maintain strict atomicity
-        # across the ticket and its multiple readings.
-        try:
-            ticket = VeederUploadService.process_ticket_submission(
-                user=self.request.user,
-                store=serializer.validated_data.get("store"),
-                image=serializer.validated_data.get("image"),
-                ticket_timestamp=serializer.validated_data.get("ticket_timestamp"),
-                notes=serializer.validated_data.get("notes"),
-                readings_data=readings_data,
-                preflight_tokens=preflight_tokens,
-                preflight_override_reasons=preflight_override_reasons,
-            )
-        except Exception as e:
-            # Catching at view level to return 400 instead of 500
-            raise serializers.ValidationError({"error": str(e)})
-
-        # Update the serializer instance so the response contains the new ID
-        serializer.instance = ticket
-
-
-class VeederReadingViewSet(viewsets.ModelViewSet):
-    """
-    TACTICAL API:
-    Manage individual tank readings.
-    Used for granular corrections or analysis.
+    Read individual tank observations.
     """
 
     queryset = VeederReading.objects.all()
     serializer_class = VeederReadingSerializer
     permission_classes = [permissions.IsAdminUser]
-    filterset_fields = ["fuel_type", "ticket__store"]
+    filterset_fields = ["fuel_type", "batch__store"]
 
 
 class VeederStatsView(APIView):
@@ -293,15 +102,15 @@ class VeederStatsView(APIView):
 
     def get(self, request):
         readings = VeederReading.objects.select_related(
-            "ticket__store", "fuel_type"
+            "batch__store", "fuel_type"
         ).all()
 
         data = []
         for r in readings:
-            store_num = r.ticket.store.store_num if r.ticket.store else None
+            store_num = r.batch.store.store_num if r.batch.store else None
             data.append(
                 {
-                    "ticket_id": r.ticket.id,
+                    "batch_id": r.batch_id,
                     "store_num": store_num,
                     "tank_index": r.tank_index,
                     "fuel_type": r.fuel_type.name,
@@ -310,7 +119,7 @@ class VeederStatsView(APIView):
                     "height_in": r.height,
                     "temp_f": r.temp,
                     "water_in": r.water,
-                    "timestamp": r.ticket.ticket_timestamp or r.ticket.uploaded_at,
+                    "timestamp": r.batch.ticket_timestamp or r.batch.uploaded_at,
                     "is_verified": r.is_user_corrected,
                 }
             )
@@ -368,8 +177,8 @@ class StoreTankProfileAPIView(APIView):
             if mapping.tank_index is None:
                 continue
 
-            # Official mappings describe defaults, not Veeder ticket identity.
-            # Never prefill a ticket with a tank that has no accepted reading.
+            # Official mappings describe defaults, rather than Veeder reading identity.
+            # Never prefill a batch with a tank that has no accepted reading.
             if not VeederSourcePolicy.mapping_has_readings(mapping):
                 continue
 
@@ -378,7 +187,7 @@ class StoreTankProfileAPIView(APIView):
                 continue
 
             readings_qs = VeederReading.objects.filter(
-                ticket__store=store,
+                batch__store=store,
                 tank_index=mapping.tank_index,
                 fuel_type__name__iexact=fuel_key,
                 acceptance_status="ACCEPTED",
@@ -493,7 +302,7 @@ class StoreTankProfileAPIView(APIView):
         if not has_canonical_mappings:
             history_only_groups = (
                 VeederReading.objects.filter(
-                    ticket__store=store,
+                    batch__store=store,
                     acceptance_status="ACCEPTED",
                 )
                 .values("fuel_type__name", "tank_index")

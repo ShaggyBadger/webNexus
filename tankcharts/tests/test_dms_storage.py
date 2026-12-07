@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from django.test import TestCase
 
-from atg.models import VeederTicket
+from atg.models import VeederReadingBatch
 from missionlog.models import FuelType
 from tankcharts.services import DMSChartStorageService
 from tankgauge.models import Store, StoreTankMapping, TankChart, TankType
@@ -76,9 +76,9 @@ class DMSChartStorageServiceTests(TestCase):
             metadata=metadata,
         )
 
-        ticket = VeederTicket.objects.create(store=self.store)
-        ticket.uploaded_at = document.uploaded_at + timedelta(seconds=1)
-        ticket.save(update_fields=["uploaded_at"])
+        batch = VeederReadingBatch.objects.create(store=self.store)
+        batch.uploaded_at = document.uploaded_at + timedelta(seconds=1)
+        batch.save(update_fields=["uploaded_at"])
 
         self.assertTrue(
             service.is_stale(document=document, store_num=4630, tank_index=5)
@@ -112,9 +112,9 @@ class DMSChartStorageServiceTests(TestCase):
             pdf_bytes=b"%PDF-1.4 current",
             metadata={"profile_status": "READY"},
         )
-        ticket = VeederTicket.objects.create(store=self.store)
-        ticket.uploaded_at = document.uploaded_at + timedelta(seconds=1)
-        ticket.save(update_fields=["uploaded_at"])
+        batch = VeederReadingBatch.objects.create(store=self.store)
+        batch.uploaded_at = document.uploaded_at + timedelta(seconds=1)
+        batch.save(update_fields=["uploaded_at"])
 
         self.assertIsNone(service.document_safety_reason(document))
         self.assertIsNotNone(

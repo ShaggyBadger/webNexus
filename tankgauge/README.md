@@ -26,6 +26,8 @@ and foreign-key relationships after the reference list has been reviewed.
 - Keep canonical store and tank data here; proposal workflow records remain in
   `siteintel` until approved.
 - Keep complex calculations in `logic/` rather than models or views.
+- Use accepted Veeder readings from ATG to select data sources and build
+  estimates. Staff record those readings through ATG’s manual entry form.
 - Preserve source and estimation history; do not silently destroy operational
   evidence.
 - `StoreTankMapping.canonical_fuel_type` is the stored identity key for profile

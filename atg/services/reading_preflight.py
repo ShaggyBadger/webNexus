@@ -88,7 +88,8 @@ class ReadingPreflightService:
         validated_readings: list[dict],
         preflight_tokens: list[str],
         override_reasons: dict,
-        ticket,
+        batch,
+        user,
     ) -> None:
         if not preflight_tokens:
             raise ValueError("Preflight tokens are required before final submit.")
@@ -102,6 +103,7 @@ class ReadingPreflightService:
             token_qs = VeederReadingPreflightToken.objects.select_for_update().filter(
                 id__in=preflight_tokens,
                 store=store,
+                issued_to_user=user,
             )
             token_by_id = {token.id: token for token in token_qs}
 
@@ -142,8 +144,8 @@ class ReadingPreflightService:
                         )
 
                 token.consumed_at = now
-                token.consumed_by_ticket = ticket
-                token.save(update_fields=["consumed_at", "consumed_by_ticket"])
+                token.consumed_by_batch = batch
+                token.save(update_fields=["consumed_at", "consumed_by_batch"])
 
     @classmethod
     def _analyze_reading(
@@ -162,7 +164,7 @@ class ReadingPreflightService:
         water_inches = float(validated_reading.get("water") or 0)
 
         history_qs = VeederReading.objects.filter(
-            ticket__store=store,
+            batch__store=store,
             tank_index=tank_index,
             fuel_type__name__iexact=fuel_key,
             height__isnull=False,

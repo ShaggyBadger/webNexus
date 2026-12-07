@@ -90,11 +90,11 @@ class EstimationHealthAPIView(APIView):
         active = next((item for item in estimates if item.is_active), None)
 
         reading_qs = VeederReading.objects.filter(
-            ticket__store=mapping.store,
+            batch__store=mapping.store,
             tank_index=mapping.tank_index,
             fuel_type__name__iexact=mapping.fuel_type,
-        ).select_related("ticket")
-        latest_reading = reading_qs.order_by("-ticket__uploaded_at").first()
+        ).select_related("batch")
+        latest_reading = reading_qs.order_by("-batch__uploaded_at").first()
 
         return drf_success_response(
             data={
@@ -122,11 +122,11 @@ class EstimationHealthAPIView(APIView):
         active = next((item for item in estimates if item.is_active), None)
 
         reading_qs = VeederReading.objects.filter(
-            ticket__store=store,
+            batch__store=store,
             tank_index=tank_index,
             fuel_type__name__iexact=fuel_type,
-        ).select_related("ticket")
-        latest_reading = reading_qs.order_by("-ticket__uploaded_at").first()
+        ).select_related("batch")
+        latest_reading = reading_qs.order_by("-batch__uploaded_at").first()
 
         return drf_success_response(
             data={
@@ -171,9 +171,7 @@ class EstimationHealthAPIView(APIView):
             "mean_error_delta_gallons": mean_error_delta,
             "trend": trend,
             "last_estimated_at": active.created_at.isoformat() if active else None,
-            "latest_ticket_at": (
-                latest_reading.ticket.uploaded_at.isoformat()
-                if latest_reading
-                else None
+            "latest_batch_at": (
+                latest_reading.batch.uploaded_at.isoformat() if latest_reading else None
             ),
         }

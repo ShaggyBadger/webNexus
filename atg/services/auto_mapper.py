@@ -37,7 +37,7 @@ class AutoMapperService:
         """
         if store is None:
             logger.info(
-                "AUTO_MAPPER: Skipping auto-map because ticket has no store assigned."
+                "AUTO_MAPPER: Skipping auto-map because the reading batch has no store assigned."
             )
             return False
 
@@ -62,7 +62,7 @@ class AutoMapperService:
 
             # Does the OLD index have any real Veeder-Root readings?
             old_index_has_readings = VeederReading.objects.filter(
-                ticket__store=store,
+                batch__store=store,
                 tank_index=old_index,
                 fuel_type__name__iexact=fuel_key,
                 acceptance_status="ACCEPTED",
@@ -104,11 +104,11 @@ class AutoMapperService:
         )
 
         readings = VeederReading.objects.filter(
-            ticket__store=store,
+            batch__store=store,
             tank_index=tank_index,
             fuel_type__name__iexact=fuel_key,
             acceptance_status="ACCEPTED",
-        ).select_related("ticket")
+        ).select_related("batch")
 
         reading_count = readings.count()
         if reading_count < MIN_AUTO_MAP_READINGS:
@@ -122,7 +122,7 @@ class AutoMapperService:
             return False
 
         observations = [(float(r.height), float(r.volume)) for r in readings]
-        latest = readings.order_by("-ticket__uploaded_at").first()
+        latest = readings.order_by("-batch__uploaded_at").first()
         if latest is None or latest.volume is None or latest.ullage is None:
             logger.warning(
                 "AUTO_MAPPER: Missing latest volume/ullage for Store %s Tank %s.",
@@ -152,7 +152,7 @@ class AutoMapperService:
             tank_index,
             total_capacity,
             observations,
-            latest.ticket.uploaded_at,
+            latest.batch.uploaded_at,
         )
 
         if not estimation:
@@ -232,13 +232,13 @@ class AutoMapperService:
             service.run_estimation_for_tank(mapping)
         else:
             readings = VeederReading.objects.filter(
-                ticket__store=store,
+                batch__store=store,
                 tank_index=tank_index,
                 fuel_type__name__iexact=fuel_key,
                 acceptance_status="ACCEPTED",
-            ).select_related("ticket")
+            ).select_related("batch")
             if readings.exists():
-                latest = readings.order_by("-ticket__uploaded_at").first()
+                latest = readings.order_by("-batch__uploaded_at").first()
                 resolution = CapacityResolutionService().resolve_virtual(
                     total_capacity_gallons=latest.volume + latest.ullage,
                     evidence_ids=(str(latest.id),),
@@ -254,5 +254,5 @@ class AutoMapperService:
                     tank_index,
                     total_capacity,
                     observations,
-                    latest.ticket.uploaded_at,
+                    latest.batch.uploaded_at,
                 )

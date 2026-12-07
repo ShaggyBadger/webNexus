@@ -10,7 +10,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils.text import slugify
 
-from atg.models import VeederTicket
+from atg.models import VeederReadingBatch
 from dms.models import Category, Document, Tag, generate_ulid
 from missionlog.models import FuelType
 from tankgauge.models import Store, StoreTankMapping, TankEstimation
@@ -88,8 +88,8 @@ class DMSChartStorageService:
         if not mapping:
             return True
 
-        latest_ticket = (
-            VeederTicket.objects.filter(store=mapping.store)
+        latest_batch = (
+            VeederReadingBatch.objects.filter(store=mapping.store)
             .order_by("-uploaded_at")
             .values_list("uploaded_at", flat=True)
             .first()
@@ -101,7 +101,7 @@ class DMSChartStorageService:
             .first()
         )
 
-        if latest_ticket and latest_ticket > document.uploaded_at:
+        if latest_batch and latest_batch > document.uploaded_at:
             return True
         if latest_estimation and latest_estimation > document.uploaded_at:
             return True
@@ -522,8 +522,8 @@ class DMSChartStorageService:
         mapping: StoreTankMapping,
         uploaded_at,
     ) -> bool:
-        latest_ticket = (
-            VeederTicket.objects.filter(store=mapping.store)
+        latest_batch = (
+            VeederReadingBatch.objects.filter(store=mapping.store)
             .order_by("-uploaded_at")
             .values_list("uploaded_at", flat=True)
             .first()
@@ -534,7 +534,7 @@ class DMSChartStorageService:
             .values_list("created_at", flat=True)
             .first()
         )
-        if latest_ticket and latest_ticket > uploaded_at:
+        if latest_batch and latest_batch > uploaded_at:
             return True
         if latest_estimation and latest_estimation > uploaded_at:
             return True

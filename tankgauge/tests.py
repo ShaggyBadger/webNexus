@@ -14,7 +14,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from atg.models import VeederReading, VeederTicket
+from atg.models import VeederReading, VeederReadingBatch
 from missionlog.models import FuelType
 from siteintel.models import Location, LocationType
 from genericcharts.models import TankEstimateSyncRun
@@ -40,7 +40,7 @@ from tankgauge.models import (
 
 
 class CapacityResolutionFixtureTests(TestCase):
-    """Lock the Store 7928 ticket semantics to the canonical resolver."""
+    """Lock the Store 7928 reading semantics to the canonical resolver."""
 
     def test_store_7928_printed_capacity_is_physical_capacity(self):
         store = Store.objects.create(store_num=7928, store_name="Fixture Store")
@@ -71,9 +71,9 @@ class CapacityResolutionFixtureTests(TestCase):
             store=store, tank_type=tank_type, fuel_type="PUL", tank_index=1
         )
         fuel = FuelType.objects.create(name="PUL")
-        ticket = VeederTicket.objects.create(store=store)
+        batch = VeederReadingBatch.objects.create(store=store)
         reading = VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=1,
             fuel_type=fuel,
             volume=Decimal("5856.3"),
@@ -251,10 +251,10 @@ class StaleVirtualEstimationTests(TestCase):
         )
         self.fuel_type = FuelType.objects.create(name="Diesel")
 
-        ticket = VeederTicket.objects.create(store=self.store)
+        batch = VeederReadingBatch.objects.create(store=self.store)
         for i in range(3):
             VeederReading.objects.create(
-                ticket=ticket,
+                batch=batch,
                 tank_index=1,
                 fuel_type=self.fuel_type,
                 height=10.0 + (i * 3.0),
@@ -475,10 +475,10 @@ class EstimationAndApiTests(APITestCase):
             is_official=True,
         )
 
-        ticket = VeederTicket.objects.create(store=self.store)
+        batch = VeederReadingBatch.objects.create(store=self.store)
         for i in range(3):
             VeederReading.objects.create(
-                ticket=ticket,
+                batch=batch,
                 tank_index=1,
                 fuel_type=self.fuel_type,
                 height=10.0 + (i * 3.0),
@@ -753,9 +753,9 @@ class EstimationAndApiTests(APITestCase):
             is_active=True,
         )
 
-        virtual_ticket = VeederTicket.objects.create(store=self.store)
+        virtual_batch = VeederReadingBatch.objects.create(store=self.store)
         VeederReading.objects.create(
-            ticket=virtual_ticket,
+            batch=virtual_batch,
             tank_index=7,
             fuel_type=self.fuel_type,
             height=22.0,
@@ -818,10 +818,10 @@ class SyncCommandTests(TestCase):
             tank_index=1,
         )
 
-        ticket = VeederTicket.objects.create(store=self.store)
+        batch = VeederReadingBatch.objects.create(store=self.store)
         for i in range(3):
             VeederReading.objects.create(
-                ticket=ticket,
+                batch=batch,
                 tank_index=1,
                 fuel_type=self.fuel_type,
                 height=12.0 + (i * 3.0),
@@ -829,7 +829,7 @@ class SyncCommandTests(TestCase):
                 ullage=8800,
             )
             VeederReading.objects.create(
-                ticket=ticket,
+                batch=batch,
                 tank_index=1,
                 fuel_type=self.fuel_type,
                 height=11.0 + (i * 3.0),
@@ -1008,9 +1008,9 @@ class StoreChartApiTests(TestCase):
             self.assertNotIn("confidence", mode)
 
     def test_store_tanks_api_hides_official_only_mapping_after_veeder_activation(self):
-        ticket = VeederTicket.objects.create(store=self.store)
+        batch = VeederReadingBatch.objects.create(store=self.store)
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=2,
             fuel_type=self.fuel_type,
             volume=7000,
@@ -1178,9 +1178,9 @@ class StoreChartApiTests(TestCase):
             algorithm_version="v1",
             is_active=True,
         )
-        ticket = VeederTicket.objects.create(store=self.store)
+        batch = VeederReadingBatch.objects.create(store=self.store)
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=2,
             fuel_type=self.fuel_type,
             height=20.0,
@@ -1253,11 +1253,11 @@ class StoreChartApiTests(TestCase):
 
     def test_tank_chart_data_scatter_points_use_recent_plus_random_sample(self):
         for idx in range(12):
-            ticket = VeederTicket.objects.create(store=self.store)
-            ticket.uploaded_at = timezone.now() - timedelta(minutes=idx)
-            ticket.save(update_fields=["uploaded_at"])
+            batch = VeederReadingBatch.objects.create(store=self.store)
+            batch.uploaded_at = timezone.now() - timedelta(minutes=idx)
+            batch.save(update_fields=["uploaded_at"])
             VeederReading.objects.create(
-                ticket=ticket,
+                batch=batch,
                 tank_index=2,
                 fuel_type=self.fuel_type,
                 height=float(idx + 1),
@@ -1290,11 +1290,11 @@ class StoreChartApiTests(TestCase):
 
     def test_tank_chart_data_scatter_points_skip_random_when_less_than_five(self):
         for idx in range(4):
-            ticket = VeederTicket.objects.create(store=self.store)
-            ticket.uploaded_at = timezone.now() - timedelta(minutes=idx)
-            ticket.save(update_fields=["uploaded_at"])
+            batch = VeederReadingBatch.objects.create(store=self.store)
+            batch.uploaded_at = timezone.now() - timedelta(minutes=idx)
+            batch.save(update_fields=["uploaded_at"])
             VeederReading.objects.create(
-                ticket=ticket,
+                batch=batch,
                 tank_index=2,
                 fuel_type=self.fuel_type,
                 height=float(idx + 1),
@@ -1361,9 +1361,9 @@ class ClosestStoreApiTests(TestCase):
 
     def test_closest_store_api_reports_veeder_readings(self):
         fuel_type = FuelType.objects.create(name="Regular")
-        ticket = VeederTicket.objects.create(store=self.store)
+        batch = VeederReadingBatch.objects.create(store=self.store)
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=1,
             fuel_type=fuel_type,
             volume=5000,
@@ -1470,9 +1470,9 @@ class ExportTankDataCommandTests(TestCase):
         self.unmapped_store = Store.objects.create(store_num=200, store_name="Bare")
 
     def _create_reading(self, store, tank_index=1, volume=1000, ullage=7000):
-        ticket = VeederTicket.objects.create(store=store)
+        batch = VeederReadingBatch.objects.create(store=store)
         return VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=tank_index,
             fuel_type=self.regular_fuel,
             volume=volume,

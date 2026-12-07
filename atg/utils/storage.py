@@ -6,20 +6,14 @@ from django.utils import timezone
 def generate_ulid():
     """
     Generates a globally unique, lexicographically sortable identifier (ULID).
-    Used as the primary key for ATG tickets and readings to ensure data integrity
+    Used as the primary key for ATG batches and readings to ensure data integrity
     and predictable sorting.
     """
     return ulid.ulid()
 
 
 def veeder_ticket_upload_path(instance, filename):
-    """
-    TACTICAL STORAGE LOGIC:
-    Partitions uploaded Veeder tickets by Year and Store Number to prevent
-    directory saturation and simplify administrative auditing.
-
-    Path: media/veeder/{year}/STORE_{store_num}/{ulid}.{ext}
-    """
+    """Resolve image paths for historical migrations."""
     now = timezone.now()
     year = now.year
     store_num = instance.store.store_num if instance.store else "UNKNOWN"

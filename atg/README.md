@@ -1,36 +1,36 @@
 # ATG Gauge Data Intake
 
-`atg` owns Veeder-Root ticket evidence, structured tank readings, OCR review,
-and the staff gauge-data intake workflow.
+Staff enter Veeder-Root readings at `/atg/entry/` and can view past batches at
+`/atg/history/`. A batch groups one or more readings from the same store
+observation with the entered observation time, submitter, and notes.
 
-## Responsibilities
+## Entry and validation
 
-- `models/` preserves ticket images, OCR payloads, decimal Gross/ullage/level
-  readings, printed capacity evidence, and acceptance status.
-- `services/` handles ticket ingestion, reading validation, preflight, auto-
-  mapping, and post-ingest estimation triggers.
-- `serializers/` defines staff, review, and OCR reading contracts.
-- `views/` exposes authenticated intake/review APIs and the mobile intake page.
-- `templates/` and `static/` provide the field-facing Gauge Data Intake UI.
+- `POST /atg/api/v1/readings/validate-preflight/` checks entered values and
+  issues short-lived tokens bound to the staff user and reading values.
+- `POST /atg/api/v1/reading-batches/` takes the store primary key, readings,
+  preflight tokens, and optional `ticket_timestamp`, notes, and
+  `preflight_override_reasons` keyed by token. The request body is JSON. A
+  successful response returns the new batch ID and upload timestamp.
+- The batch saves all readings and consumes all tokens in one transaction.
+  Tank mapping and estimation updates run after commit.
 
-## Data Invariants
+## Data invariants
 
-- Raw ticket images, OCR text, original line text, and source values are never
-  silently rewritten.
-- `VeederReading.volume` is Gross gallons; Net gallons are not stored.
-- Decimal volume, ullage, and level values retain ticket precision.
-- Printed physical capacity and the ullage endpoint are separate facts.
-- Only accepted readings participate in geometry estimation.
+- Volume records Gross gallons. Decimal volume, ullage, and height retain
+  their recorded precision. Printed physical capacity and the ullage endpoint
+  are separate fields.
+- Only accepted readings participate in tank geometry estimation. Historic
+  acceptance decisions and reading IDs carry forward from the ticket schema.
 - Capacity verification belongs to the canonical `tankgauge.StoreTankMapping`
-  profile; intake readings preserve evidence but do not silently change it.
+  profile. A saved reading does not silently verify a profile.
+- Restoring retired ticket photos or OCR requires the pre-change database and
+  media backups together.
 
-## Focused Verification
+## Focused verification
 
 ```bash
-python manage.py test atg
-python manage.py check
-python manage.py makemigrations --check --dry-run
+docker compose run --rm --no-deps web python manage.py test atg tankgauge tankcharts
+docker compose run --rm --no-deps web python manage.py check
+docker compose run --rm --no-deps web python manage.py makemigrations --check --dry-run
 ```
-
-Review changes must preserve the API contracts in `../instructions/api_contracts.json`
-and the evidence-preservation rules in `../instructions/veeder_capacity_geometry_plan.md`.

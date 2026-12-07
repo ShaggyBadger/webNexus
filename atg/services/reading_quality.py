@@ -6,12 +6,6 @@ from tankgauge.logic.utils import canonicalize_fuel
 from tankgauge.models import StoreTankMapping
 
 
-def _confidence_is_valid(confidence_score: float | None) -> bool:
-    if confidence_score is None:
-        return True
-    return 0.0 <= float(confidence_score) <= 1.0
-
-
 def get_hard_errors_for_payload(payload: dict) -> list[str]:
     """Return non-negotiable data-quality errors for one reading payload."""
     errors: list[str] = []
@@ -22,7 +16,6 @@ def get_hard_errors_for_payload(payload: dict) -> list[str]:
     height = payload.get("height")
     water = payload.get("water")
     temp = payload.get("temp")
-    confidence_score = payload.get("confidence_score")
 
     if tank_index is None or int(tank_index) < 1:
         errors.append("tank_index must be >= 1")
@@ -41,9 +34,6 @@ def get_hard_errors_for_payload(payload: dict) -> list[str]:
 
     if temp is not None and abs(float(temp)) > 200:
         errors.append("temp out of plausible range (-200 to 200)")
-
-    if not _confidence_is_valid(confidence_score):
-        errors.append("confidence_score must be between 0 and 1")
 
     if volume is not None and ullage is not None:
         if float(volume) + float(ullage) <= 0:

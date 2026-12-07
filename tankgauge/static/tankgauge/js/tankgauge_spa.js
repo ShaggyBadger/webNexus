@@ -23,13 +23,6 @@ function tankGaugeApp() {
     error: null,
     info: null,
     csrfToken: document.querySelector('meta[name="csrf-token"]')?.content || "",
-    quickCapture: {
-      submitting: false,
-      statusType: "info",
-      statusMessage: "",
-      maxUploadSizeBytes: 12 * 1024 * 1024,
-      allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/heic"],
-    },
 
     get canFetchStore() {
       const raw = `${this.storeNumber ?? ""}`.trim();
@@ -204,165 +197,12 @@ function tankGaugeApp() {
     },
 
     init() {
-      if (!Array.isArray(window.__webnexusFeedbackProviders)) {
-        window.__webnexusFeedbackProviders = [];
-      }
-      this.feedbackProvider = () => ({ tankgauge: this.feedbackMetadata() });
-      window.__webnexusFeedbackProviders.push(this.feedbackProvider);
-
-      this.feedbackMetadataListener = (event) => {
-        if (!event || !event.detail) {
-          return;
-        }
-        event.detail.metadata = {
-          ...(event.detail.metadata || {}),
-          tankgauge: this.feedbackMetadata(),
-        };
-      };
-      window.addEventListener("feedback-request-metadata", this.feedbackMetadataListener);
       this.$nextTick(() => this.$refs.storeNumberInput?.focus());
-    },
-
-    feedbackMetadata() {
-      const officialPoints = this.chartData?.series?.official_chart?.length || 0;
-      const generatedPoints = this.chartData?.series?.generated_curve?.length || 0;
-      const scatterPoints = this.chartData?.series?.scatter_points?.length || 0;
-      return {
-        step: this.step,
-        store_number_input: this.storeNumber,
-        store_data: this.storeData,
-        selected_tank: this.selectedTank,
-        input_values: {
-          delivery_gallons: this.inputs.deliveryGallons,
-          current_inches: this.inputs.currentInches,
-        },
-        calculation_results: this.results,
-        selected_display_mode: this.selectedDisplayMode,
-        chart_summary: {
-          official_points: officialPoints,
-          generated_points: generatedPoints,
-          veeder_points: scatterPoints,
-        },
-      };
     },
 
     clearMessages() {
       this.error = null;
       this.info = null;
-    },
-
-    triggerQuickCapturePicker() {
-      if (this.quickCapture.submitting) {
-        return;
-      }
-      this.quickCapture.statusMessage = "";
-      this.$refs.quickCaptureImageInput?.click();
-    },
-
-    async onQuickCaptureFileChange(event) {
-      const selectedFile = event.target?.files?.[0] || null;
-      if (!selectedFile) {
-        return;
-      }
-      this.quickCapture.statusMessage = "";
-      await this.submitQuickCapture(selectedFile);
-      if (event.target) {
-        event.target.value = "";
-      }
-    },
-
-    showQuickCaptureStatus(message, type = "info") {
-      this.quickCapture.statusMessage = message;
-      this.quickCapture.statusType = type;
-    },
-
-    quickCaptureStatusClass() {
-      if (this.quickCapture.statusType === "error") {
-        return "border-danger text-danger bg-danger bg-opacity-10";
-      }
-      if (this.quickCapture.statusType === "success") {
-        return "border-success text-success bg-success bg-opacity-10";
-      }
-      return "border-warning text-warning bg-warning bg-opacity-10";
-    },
-
-    validateQuickCaptureFile(file) {
-      if (!file) {
-        throw new Error("Ticket image is required.");
-      }
-
-      if (file.size > this.quickCapture.maxUploadSizeBytes) {
-        const maxMb = Math.floor(this.quickCapture.maxUploadSizeBytes / (1024 * 1024));
-        throw new Error(`Ticket image exceeds ${maxMb}MB. Compress and retry.`);
-      }
-
-      if (file.type && !this.quickCapture.allowedMimeTypes.includes(file.type)) {
-        throw new Error("Unsupported image type. Use JPEG, PNG, WEBP, or HEIC.");
-      }
-    },
-
-    resolveQuickCaptureStoreContext() {
-      const storeNum = `${this.storeData?.store_num ?? this.storeNumber ?? ""}`.trim();
-      const risoNum = `${this.storeData?.riso_num ?? ""}`.trim();
-      return { storeNum, risoNum };
-    },
-
-    async submitQuickCapture(file) {
-      if (this.quickCapture.submitting) {
-        return;
-      }
-
-      try {
-        this.validateQuickCaptureFile(file);
-      } catch (error) {
-        this.showQuickCaptureStatus(error.message, "error");
-        return;
-      }
-
-      this.quickCapture.submitting = true;
-      this.showQuickCaptureStatus("Uploading ticket image...", "info");
-
-      const payload = new FormData();
-      payload.append("image", file);
-
-      const { storeNum, risoNum } = this.resolveQuickCaptureStoreContext();
-
-      if (storeNum) {
-        payload.append("store_num", storeNum);
-      }
-      if (risoNum) {
-        payload.append("riso_num", risoNum);
-      }
-      payload.append("ticket_timestamp", new Date().toISOString());
-
-      try {
-        const response = await fetch("/atg/api/v1/tickets/quick-capture/", {
-          method: "POST",
-          headers: {
-            "X-CSRFToken": this.csrfToken,
-          },
-          body: payload,
-        });
-
-        let raw = null;
-        try {
-          raw = await response.json();
-        } catch (error) {
-          raw = null;
-        }
-
-        if (!response.ok) {
-          throw new Error(this.extractErrorMessage(raw, "Unable to submit ticket image."));
-        }
-
-        const data = this.extractSuccessData(raw);
-        const ticketId = data?.ticket_id || "UNKNOWN";
-        this.showQuickCaptureStatus(`Ticket submitted. Queue ID: ${ticketId}`, "success");
-      } catch (error) {
-        this.showQuickCaptureStatus(error.message, "error");
-      } finally {
-        this.quickCapture.submitting = false;
-      }
     },
 
     changeStore() {

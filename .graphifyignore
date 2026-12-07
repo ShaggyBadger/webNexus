@@ -209,6 +209,7 @@ temp_thoughts.md
 MIGRATION_PLAN.md
 .gemini/
 graphify-out/
+.webnexus-local/
 
 # Include instructions/ directory (un-ignore it)
 !instructions/

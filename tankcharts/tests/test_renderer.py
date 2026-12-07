@@ -1,6 +1,6 @@
 from django.test import TestCase
 
-from atg.models import VeederReading, VeederTicket
+from atg.models import VeederReading, VeederReadingBatch
 from missionlog.models import FuelType
 from tankcharts.rendering import PDFRenderer
 from tankcharts.services import TankFieldChartService
@@ -43,9 +43,9 @@ class PDFRendererTests(TestCase):
             algorithm_version="1.0.0",
             is_active=True,
         )
-        ticket = VeederTicket.objects.create(store=store)
+        batch = VeederReadingBatch.objects.create(store=store)
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=1,
             fuel_type=fuel_type,
             volume=3200,
@@ -89,9 +89,9 @@ class PDFRendererTests(TestCase):
                 is_active=True,
             )
 
-        ticket = VeederTicket.objects.create(store=store)
+        batch = VeederReadingBatch.objects.create(store=store)
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=1,
             fuel_type=FuelType.objects.get(name="Regular"),
             volume=2200,
@@ -99,7 +99,7 @@ class PDFRendererTests(TestCase):
             height=20.0,
         )
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=2,
             fuel_type=fuel_type,
             volume=2200,

@@ -364,7 +364,7 @@ class TankFieldChartService:
 
     def _get_veeder_points(self, *, mapping: StoreTankMapping) -> list[dict]:
         readings = VeederReading.objects.filter(
-            ticket__store=mapping.store,
+            batch__store=mapping.store,
             tank_index=mapping.tank_index,
             height__isnull=False,
             volume__isnull=False,
@@ -373,7 +373,7 @@ class TankFieldChartService:
             readings = readings.filter(fuel_type__name__iexact=mapping.fuel_type)
 
         points = []
-        for reading in readings.order_by("ticket__uploaded_at", "id"):
+        for reading in readings.order_by("batch__uploaded_at", "id"):
             points.append(
                 {
                     "inches": float(reading.height),

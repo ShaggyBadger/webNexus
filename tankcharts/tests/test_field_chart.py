@@ -1,6 +1,6 @@
 from django.test import TestCase
 
-from atg.models import VeederReading, VeederTicket
+from atg.models import VeederReading, VeederReadingBatch
 from missionlog.models import FuelType
 from tankcharts.services import TankFieldChartService
 from tankgauge.models import (
@@ -54,9 +54,9 @@ class TankFieldChartServiceTests(TestCase):
             is_active=True,
         )
 
-        ticket = VeederTicket.objects.create(store=self.store)
+        batch = VeederReadingBatch.objects.create(store=self.store)
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=1,
             fuel_type=self.fuel_type,
             volume=1700,
@@ -64,7 +64,7 @@ class TankFieldChartServiceTests(TestCase):
             height=19.0,
         )
         VeederReading.objects.create(
-            ticket=ticket,
+            batch=batch,
             tank_index=1,
             fuel_type=self.fuel_type,
             volume=6400,

@@ -33,7 +33,7 @@ class VeederSourcePolicy:
 
         store_id = getattr(store, "pk", store)
         return VeederReading.objects.filter(
-            ticket__store_id=store_id,
+            batch__store_id=store_id,
             acceptance_status="ACCEPTED",
         ).exists()
 
@@ -60,7 +60,7 @@ class VeederSourcePolicy:
         if mapping.tank_index is None:
             return False
         readings = VeederReading.objects.filter(
-            ticket__store_id=mapping.store_id,
+            batch__store_id=mapping.store_id,
             tank_index=mapping.tank_index,
             acceptance_status="ACCEPTED",
         )
@@ -74,11 +74,11 @@ class VeederSourcePolicy:
         from atg.models import VeederReading
 
         active_store = VeederReading.objects.filter(
-            ticket__store_id=OuterRef("store_id"),
+            batch__store_id=OuterRef("store_id"),
             acceptance_status="ACCEPTED",
         )
         matching_reading = VeederReading.objects.filter(
-            ticket__store_id=OuterRef("store_id"),
+            batch__store_id=OuterRef("store_id"),
             tank_index=OuterRef("tank_index"),
             acceptance_status="ACCEPTED",
         )

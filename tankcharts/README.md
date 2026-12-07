@@ -14,6 +14,8 @@ validity metadata embedded in generated documents.
 - Per-store source freshness checks continue to decide whether the chart cache
   should be regenerated; they no longer invalidate delivery of the currently
   published chart while a replacement is unavailable.
+- Cache freshness checks use ATG reading-batch submission times and tank
+  estimation timestamps.
 - Creating a `StoreTankMapping`, or changing its chart-relevant assignment or
   capacity-profile fields, schedules a store chart refresh after the database
   transaction commits. Changes to notes alone do not trigger a refresh.

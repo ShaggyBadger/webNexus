@@ -99,7 +99,7 @@ class Command(BaseCommand):
                 readings_by_index = {}
                 for m in fuel_mappings:
                     count = VeederReading.objects.filter(
-                        ticket__store=store,
+                        batch__store=store,
                         tank_index=m.tank_index,
                         fuel_type__name__iexact=fuel_type,
                     ).count()

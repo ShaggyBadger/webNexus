@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Gauge Readings | {{ SITE_NAME }}{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <a href="{% url 'atg:reading_history' %}" class="btn btn-outline-secondary btn-sm mb-3">Back to reading history</a>
+    <h1 class="h2 mono text-primary mb-4">
+        {% if batch.store %}#{{ batch.store.store_num }} {{ batch.store.store_name }}{% else %}Store not recorded{% endif %}
+    </h1>
+
+    <dl class="row border border-secondary p-3 g-2">
+        <dt class="col-sm-3">Reading time</dt>
+        <dd class="col-sm-9 mb-0">{{ batch.ticket_timestamp|date:"M j, Y, g:i A"|default:"Not recorded" }}</dd>
+        <dt class="col-sm-3">Entered</dt>
+        <dd class="col-sm-9 mb-0">{{ batch.uploaded_at|date:"M j, Y, g:i A" }}</dd>
+        <dt class="col-sm-3">Entered by</dt>
+        <dd class="col-sm-9 mb-0">{{ batch.uploaded_by.username|default:"Not recorded" }}</dd>
+        {% if batch.notes %}
+        <dt class="col-sm-3">Notes</dt>
+        <dd class="col-sm-9 mb-0">{{ batch.notes|linebreaksbr }}</dd>
+        {% endif %}
+    </dl>
+
+    <div class="table-responsive">
+        <table class="table table-dark table-hover">
+            <caption class="visually-hidden">Recorded tank readings</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Tank</th>
+                    <th scope="col">Fuel</th>
+                    <th scope="col" class="text-end">Gross (gal)</th>
+                    <th scope="col" class="text-end">Ullage (gal)</th>
+                    <th scope="col" class="text-end">Height (in)</th>
+                    <th scope="col">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for reading in batch.readings.all %}
+                <tr>
+                    <th scope="row">{{ reading.tank_index }}</th>
+                    <td>{{ reading.fuel_type.name }}</td>
+                    <td class="text-end">{{ reading.volume }}</td>
+                    <td class="text-end">{{ reading.ullage }}</td>
+                    <td class="text-end">{{ reading.height }}</td>
+                    <td>{{ reading.get_acceptance_status_display }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

@@ -39,7 +39,6 @@ class Command(BaseCommand):
             "height": reading.height,
             "temp": reading.temp,
             "water": reading.water,
-            "confidence_score": reading.confidence_score,
         }
 
     def handle(self, *args, **options):
@@ -54,9 +53,9 @@ class Command(BaseCommand):
         if not commit:
             self.stdout.write("  Run with --commit to delete hard-invalid rows.\n")
 
-        qs = VeederReading.objects.select_related("ticket__store", "fuel_type").all()
+        qs = VeederReading.objects.select_related("batch__store", "fuel_type").all()
         if store_num is not None:
-            qs = qs.filter(ticket__store__store_num=store_num)
+            qs = qs.filter(batch__store__store_num=store_num)
 
         total_scanned = 0
         hard_invalid = []
@@ -70,7 +69,7 @@ class Command(BaseCommand):
                 hard_invalid.append((reading, hard_errors))
                 continue
 
-            soft_issues = get_mapping_sanity_issues(reading.ticket.store, payload)
+            soft_issues = get_mapping_sanity_issues(reading.batch.store, payload)
             if soft_issues:
                 suspicious.append((reading, soft_issues))
 
@@ -82,7 +81,7 @@ class Command(BaseCommand):
             self.stdout.write(
                 self.style.ERROR(
                     "  HARD_INVALID "
-                    f"id={reading.id} store={reading.ticket.store.store_num if reading.ticket and reading.ticket.store else None} "
+                    f"id={reading.id} store={reading.batch.store.store_num if reading.batch and reading.batch.store else None} "
                     f"fuel={reading.fuel_type.name} idx={reading.tank_index} reasons={'; '.join(issues)}"
                 )
             )
@@ -91,7 +90,7 @@ class Command(BaseCommand):
             self.stdout.write(
                 self.style.WARNING(
                     "  SUSPICIOUS "
-                    f"id={reading.id} store={reading.ticket.store.store_num if reading.ticket and reading.ticket.store else None} "
+                    f"id={reading.id} store={reading.batch.store.store_num if reading.batch and reading.batch.store else None} "
                     f"fuel={reading.fuel_type.name} idx={reading.tank_index} reasons={'; '.join(issues)}"
                 )
             )

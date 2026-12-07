@@ -51,8 +51,8 @@ class VeederReadingPreflightToken(models.Model):
     )
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True)
-    consumed_by_ticket = models.ForeignKey(
-        "atg.VeederTicket",
+    consumed_by_batch = models.ForeignKey(
+        "atg.VeederReadingBatch",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -73,9 +73,9 @@ class VeederReadingPreflightToken(models.Model):
             "store_id": int(store_id),
             "tank_index": int(reading_payload["tank_index"]),
             "fuel_type_id": int(reading_payload["fuel_type"].id),
-            "volume": int(reading_payload["volume"]),
-            "ullage": int(reading_payload["ullage"]),
-            "height": round(float(reading_payload["height"]), 4),
+            "volume": format(reading_payload["volume"], ".3f"),
+            "ullage": format(reading_payload["ullage"], ".3f"),
+            "height": format(reading_payload["height"], ".3f"),
             "temp": (
                 None
                 if reading_payload.get("temp") is None

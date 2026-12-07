@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Enter Gauge Readings | {{ SITE_NAME }}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'atg/css/manual_entry.css' %}" />
+{% endblock %}
+
+{% block content %}
+{{ fuel_types|json_script:"fuel-types-data" }}
+
+<div class="container py-3" x-data="atgManualEntry()" x-init="init()">
+    <div class="row justify-content-center">
+        <div class="col-lg-9">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h1 class="h2 mono text-primary mb-0">Enter Gauge Readings</h1>
+                <a href="{% url 'atg:reading_history' %}" class="btn btn-outline-secondary btn-sm">Reading history</a>
+            </div>
+
+            <form x-ref="entryForm" @submit.prevent="validateReadings()"
+                  data-create-url="{% url 'atg:reading_batch_create' %}"
+                  data-history-url="{% url 'atg:reading_history' %}">
+                {% csrf_token %}
+
+                <fieldset class="border-0 p-0 m-0" :disabled="submitting || hasPreflightRows">
+                    <div class="tactical-card" x-show="step >= 1">
+                        <div class="tactical-header">
+                            <span>Store</span>
+                            <i class="fa-solid fa-crosshairs"></i>
+                        </div>
+                        <div class="card-body">
+                            <template x-if="!hasStore">
+                                <div>
+                                    <label class="form-label" for="atg-store-input">Enter Store or RISO Number</label>
+                                    <input
+                                        id="atg-store-input"
+                                        x-ref="storeNumberInput"
+                                        type="text"
+                                        inputmode="numeric"
+                                        pattern="[0-9]*"
+                                        enterkeyhint="go"
+                                        class="form-control form-control-lg mono"
+                                        x-model="searchQuery"
+                                        @keydown.enter.prevent="fetchStoreByInput()"
+                                        placeholder="Example: 1234"
+                                        autocomplete="off"
+                                        aria-label="Store or RISO number"
+                                    >
+                                    <p class="mono small text-muted-custom mb-0 mt-2">Type a store or RISO number, then tap load.</p>
+                                    <div class="d-grid gap-2 mt-3">
+                                        <button type="button" class="btn btn-tactical-olive mono fw-bold w-100" @click="fetchStoreByInput()" :disabled="loadingStore">
+                                            <span x-show="!loadingStore">Load store</span>
+                                            <span x-show="loadingStore">Loading…</span>
+                                        </button>
+                                        <button type="button" class="btn btn-tactical-amber mono fw-bold w-100" @click="fetchClosestStore()" :disabled="loadingStore">
+                                            Use nearest store
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+
+                            <div x-show="hasStore" class="mt-2 p-2 border border-primary" style="background: rgba(141, 163, 93, 0.1);">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <div>
+                                        <div class="fw-bold text-primary mono" x-text="selectedStore?.name"></div>
+                                        <div class="small text-muted-custom mono" x-text="'#' + selectedStore?.store_num + ' // ' + (selectedStore?.city || '')"></div>
+                                    </div>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm mono" @click="clearStore()">CHANGE</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="tactical-card" x-show="hasStore && step >= 2" x-transition>
+                        <div class="tactical-header">
+                            <span>Tank readings</span>
+                            <i class="fa-solid fa-microchip"></i>
+                        </div>
+                        <div class="card-body">
+                            <div class="mono small text-muted-custom mb-2" x-show="loadingProfile">Loading tank profile...</div>
+
+                            <template x-for="reading in knownReadings" :key="'known-' + reading.fuel_type_name + '-' + reading.tank_index">
+                                <div class="reading-card known">
+                                    <div class="d-flex justify-content-between mb-2 mono small">
+                                        <strong x-text="'Tank ' + reading.tank_index + ' // ' + reading.fuel_type_name"></strong>
+                                        <span class="text-muted-custom" x-text="reading.locked_identity ? 'CONFIRMED LOCKED' : 'UNVERIFIED EDITABLE'"></span>
+                                    </div>
+                                    <div class="mono small mb-2">
+                                        <span class="text-muted-custom">TANK_INDEX</span>
+                                        <span x-text="reading.tank_index"></span>
+                                        <span class="text-muted-custom ms-3">FUEL</span>
+                                        <span x-text="reading.fuel_type_name"></span>
+                                    </div>
+                                    <div class="row g-2">
+                                        <div class="col-md-3 col-6">
+                                            <label class="form-label">Volume</label>
+                                            <input type="number" step="any" class="form-control form-control-sm mono" x-model="reading.volume" @input="onKnownVolumeInput(reading)" inputmode="decimal">
+                                        </div>
+                                        <div class="col-md-3 col-6">
+                                            <label class="form-label">Height</label>
+                                            <input type="number" step="0.001" class="form-control form-control-sm mono" x-model="reading.height" inputmode="decimal">
+                                        </div>
+                                        <div class="col-md-3 col-6">
+                                            <label class="form-label">Expected Ullage (locked)</label>
+                                            <input type="number" step="any" class="form-control form-control-sm mono" x-model="reading.ullage" readonly aria-readonly="true" inputmode="decimal">
+                                        </div>
+                                        <div class="col-md-3 col-6">
+                                            <label class="form-label">Physical Capacity</label>
+                                            <div class="form-control form-control-sm mono" x-text="reading.physical_capacity_gallons_exact ?? '--'"></div>
+                                        </div>
+                                    </div>
+                                    <div class="mono small text-muted-custom mt-2">
+                                        BASIS <span x-text="reading.basis_display_percent ? reading.basis_display_percent + '%' : '--'"></span>
+                                        // EXACT_BASIS <span x-text="reading.ullage_endpoint_percent_exact ?? '--'"></span>%
+                                        // SOURCE <span x-text="reading.capacity_source ?? '--'"></span>
+                                    </div>
+                                    <div class="mono small text-warning mt-1" x-show="reading.verification_warning">
+                                        <i class="fa-solid fa-triangle-exclamation"></i>
+                                        <span x-text="reading.verification_warning"></span>
+                                    </div>
+                                    <div class="mt-2" x-show="!reading.capacity_verified && reading.mapping_id">
+                                        <label class="form-label mono small">VERIFICATION_REASON</label>
+                                        <input type="text" class="form-control form-control-sm mono" x-model="reading.capacity_verification_reason" placeholder="Why is this capacity confirmed?">
+                                        <div class="form-check mt-2">
+                                            <input class="form-check-input" type="checkbox" x-model="reading.capacity_verification_requested" @change="verifyCapacity(reading)">
+                                            <label class="form-check-label mono small">CAPACITY VERIFIED</label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+
+                            <template x-for="(reading, idx) in manualReadings" :key="'manual-' + idx">
+                                <div class="reading-card manual">
+                                    <div class="d-flex justify-content-between mb-2 mono small">
+                                        <strong>UNMAPPED TANK ENTRY</strong>
+                                        <button type="button" class="btn btn-outline-danger btn-sm mono" @click="removeManualReading(idx)">REMOVE</button>
+                                    </div>
+                                    <div class="row g-2">
+                                        <div class="col-md-3 col-6">
+                                            <label class="form-label">Tank Index</label>
+                                            <input type="number" class="form-control form-control-sm mono" x-model="reading.tank_index" min="1" inputmode="numeric">
+                                        </div>
+                                        <div class="col-md-3 col-6">
+                                            <label class="form-label">Fuel Type</label>
+                                            <select class="form-select form-select-sm mono" x-model="reading.fuel_type_id">
+                                                <option value="">-- SELECT --</option>
+                                                <template x-for="fuel in fuelTypes" :key="fuel.id">
+                                                    <option :value="fuel.id" x-text="fuel.name.toUpperCase()"></option>
+                                                </template>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-2 col-4">
+                                            <label class="form-label">Volume</label>
+                                            <input type="number" step="any" class="form-control form-control-sm mono" x-model="reading.volume" inputmode="decimal">
+                                        </div>
+                                        <div class="col-md-2 col-4">
+                                            <label class="form-label">Height</label>
+                                            <input type="number" step="0.001" class="form-control form-control-sm mono" x-model="reading.height" inputmode="decimal">
+                                        </div>
+                                        <div class="col-md-2 col-4">
+                                            <label class="form-label">Ullage</label>
+                                            <input type="number" step="any" class="form-control form-control-sm mono" x-model="reading.ullage" inputmode="decimal">
+                                        </div>
+                                        <div class="col-md-3 col-12">
+                                            <label class="form-label">Printed Physical Capacity</label>
+                                            <input type="number" step="any" class="form-control form-control-sm mono" x-model="reading.printed_physical_capacity_gallons" min="0" inputmode="decimal" placeholder="Optional evidence">
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+
+                            <button type="button" class="btn btn-outline-primary btn-sm mono w-100 py-2 mt-2" @click="addManualReading()">+ ADD UNMAPPED TANK</button>
+                        </div>
+                    </div>
+
+                    <div class="tactical-card" x-show="hasStore && step >= 2" x-transition>
+                        <div class="tactical-header">
+                            <span>Reading details</span>
+                            <i class="fa-solid fa-pen-to-square"></i>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-2">
+                                <div class="col-md-6 col-12">
+                                    <label class="form-label" for="reading-time">Reading time</label>
+                                    <input id="reading-time" type="datetime-local" class="form-control form-control-sm mono" x-model="readingTime">
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label" for="reading-notes">Notes</label>
+                                    <textarea id="reading-notes" class="form-control form-control-sm mono" rows="2" x-model="notes" placeholder="Optional"></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                </fieldset>
+
+                <div class="p-2 mb-3 mono small border" role="status" x-show="statusMessage" :class="statusClass()" x-text="statusMessage"></div>
+
+                <div class="tactical-card" x-show="hasPreflightRows" x-transition>
+                    <div class="tactical-header">
+                        <span>Confirm readings</span>
+                        <i class="fa-solid fa-shield-check"></i>
+                    </div>
+                    <div class="card-body">
+                        <template x-for="row in preflightRows" :key="row.preflight_token">
+                            <div class="border border-secondary p-2 mb-2">
+                                <div class="mono small fw-bold mb-1" x-text="'TANK ' + row.tank_index + ' // ' + row.fuel_type_name"></div>
+                                <div class="mono small text-muted-custom" x-text="'DECISION: ' + row.decision"></div>
+                                <div class="mono small text-muted-custom" x-text="'EXPECTED_GAL: ' + (row.metrics.expected_volume ?? '--')"></div>
+                                <div class="mono small text-muted-custom" x-text="'INPUT_GAL: ' + row.metrics.input_volume"></div>
+                                <div class="mono small text-muted-custom" x-text="'PERCENT_ERROR: ' + (row.metrics.percent_error ?? '--')"></div>
+
+                                <div class="mt-2" style="height: 220px; border: 1px solid #2a2e33; background: #121417; padding: 8px;">
+                                    <canvas :id="'preflight-chart-' + row.preflight_token"></canvas>
+                                </div>
+
+                                <div class="form-check mt-2">
+                                    <input
+                                        class="form-check-input"
+                                        type="checkbox"
+                                        :id="'confirm-' + row.preflight_token"
+                                        x-model="confirmedTokens[row.preflight_token]"
+                                    >
+                                    <label class="form-check-label mono small" :for="'confirm-' + row.preflight_token">
+                                        CONFIRM_ROW
+                                    </label>
+                                </div>
+
+                                <div class="mt-2" x-show="row.decision === 'outside_threshold_requires_override'" x-cloak>
+                                    <label class="form-label mono small">OVERRIDE_REASON (MIN 5 CHARS)</label>
+                                    <input
+                                        type="text"
+                                        class="form-control form-control-sm mono"
+                                        x-model="overrideReasons[row.preflight_token]"
+                                        placeholder="Explain why this should be accepted"
+                                    >
+                                </div>
+                            </div>
+                        </template>
+
+                        <div class="d-grid gap-2 d-md-flex">
+                            <button type="button" class="btn btn-tactical-secondary mono fw-bold" @click="editReadings()" :disabled="submitting">EDIT VALUES</button>
+                            <button type="button" class="btn btn-tactical-olive mono fw-bold" @click="saveReadings()" :disabled="submitting || !canConfirmPreflight()">Save readings</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="atg-action-stack mb-5" x-show.important="hasStore && step >= 2" x-cloak>
+                    <button type="submit" class="btn btn-primary btn-lg mono py-3" :disabled="submitting || !hasStore || !hasAnyReadings || hasPreflightRows">
+                        Validate readings
+                    </button>
+                    <a href="/" class="btn btn-outline-secondary btn-sm mono">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.min.js"></script>
+<script src="{% static 'js/tankcharts/tank_chart_renderer.js' %}"></script>
+<script src="{% static 'atg/js/modules/veeder_graph_section.js' %}"></script>
+<script src="{% static 'atg/js/modules/veeder_preflight_section.js' %}"></script>
+<script src="{% static 'atg/js/manual_entry.js' %}"></script>
+{% endblock %}

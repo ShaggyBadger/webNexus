@@ -63,14 +63,14 @@ class EstimationService:
         # 1. ACQUIRE RAW DATA
         readings = (
             VeederReading.objects.filter(
-                ticket__store=tank_mapping.store,
+                batch__store=tank_mapping.store,
                 tank_index=tank_mapping.tank_index,
                 fuel_type__name__iexact=canonicalize_fuel(tank_mapping.fuel_type),
             )
-            .select_related("ticket")
+            .select_related("batch")
             .order_by(
-                F("ticket__ticket_timestamp").asc(nulls_last=True),
-                "ticket__uploaded_at",
+                F("batch__ticket_timestamp").asc(nulls_last=True),
+                "batch__uploaded_at",
                 "created_at",
                 "id",
             )

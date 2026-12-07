@@ -30,14 +30,14 @@ class Command(BaseCommand):
 
             reading = (
                 VeederReading.objects.filter(
-                    ticket__store_id=mapping.store_id,
+                    batch__store_id=mapping.store_id,
                     tank_index=mapping.tank_index,
                     acceptance_status="ACCEPTED",
                 )
                 .filter(fuel_type__name__iexact=mapping.fuel_type)
                 .order_by(
-                    F("ticket__ticket_timestamp").desc(nulls_last=True),
-                    F("ticket__uploaded_at").desc(nulls_last=True),
+                    F("batch__ticket_timestamp").desc(nulls_last=True),
+                    F("batch__uploaded_at").desc(nulls_last=True),
                     F("created_at").desc(nulls_last=True),
                     F("id").desc(nulls_last=True),
                 )

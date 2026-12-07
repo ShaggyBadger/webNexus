@@ -61,7 +61,7 @@
       });
 
       host.$nextTick(() => window.VeederGraphSection.renderCharts(host));
-      host.showStatus("Preflight complete. Review each row and confirm before transmit.", "info");
+      host.showStatus("Check each reading before saving.", "info");
     } catch (error) {
       host.showStatus(error.message, "error");
     } finally {
@@ -69,81 +69,67 @@
     }
   }
 
-  async function confirmAndTransmit(host) {
-    if (!canConfirm(host)) {
-      host.showStatus("Confirm all rows and provide required override reasons.", "error");
+  function validationMessage(errors) {
+    if (typeof errors === "string") {
+      return errors;
+    }
+    if (typeof errors?.error?.message === "string") {
+      return errors.error.message;
+    }
+    return Object.values(errors ?? {})
+      .map(validationMessage)
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  async function saveReadings(host) {
+    if (host.submitting || !canConfirm(host)) {
       return;
     }
 
     host.submitting = true;
-    host.showStatus("Transmitting data package...", "info");
-
-    const formData = new FormData();
-    formData.append("store", host.selectedStore.store_pk);
-    formData.append("notes", host.notes || "");
-    if (host.ticketTimestamp) {
-      formData.append("ticket_timestamp", host.ticketTimestamp);
-    }
-    formData.append("readings_json", JSON.stringify(host.preflightReadings));
-    formData.append(
-      "preflight_tokens_json",
-      JSON.stringify(host.preflightRows.map((row) => row.preflight_token)),
-    );
-    formData.append("preflight_override_reasons_json", JSON.stringify(host.overrideReasons));
+    host.showStatus("Saving readings...", "info");
 
     try {
-      const response = await fetch("/atg/api/v1/tickets/", {
+      const form = host.$refs.entryForm;
+      const response = await fetch(form.dataset.createUrl, {
         method: "POST",
         headers: {
-          "X-CSRFToken": document.querySelector('[name=csrfmiddlewaretoken]').value,
+          "Content-Type": "application/json",
+          "X-CSRFToken": form.elements.csrfmiddlewaretoken.value,
         },
-        body: formData,
+        body: JSON.stringify({
+          store: host.selectedStore.store_pk,
+          ticket_timestamp: host.readingTime || null,
+          notes: host.notes,
+          readings: host.preflightReadings,
+          preflight_tokens: host.preflightRows.map((row) => row.preflight_token),
+          preflight_override_reasons: host.overrideReasons,
+        }),
       });
 
-      const rawText = await response.text();
-      let result = {};
-      if (rawText) {
-        try {
-          result = JSON.parse(rawText);
-        } catch (error) {
-          result = { error: rawText };
-        }
-      }
-
       if (!response.ok) {
-        let errMsg = "Transmission failed.";
-        if (typeof result.error === "string") {
-          errMsg = result.error;
-        } else if (result.error?.message) {
-          errMsg = result.error.message;
-        } else if (result.error) {
-          errMsg = JSON.stringify(result.error);
-        }
-        throw new Error(errMsg);
+        const payload = await response.json().catch(() => null);
+        throw new Error(validationMessage(payload) || "Could not save readings.");
       }
 
-      host.showStatus("Mission complete. Ticket ingested successfully.", "success");
-      reset(host);
-      setTimeout(() => {
-        window.location.href = "/";
-      }, 1400);
+      window.location.assign(form.dataset.historyUrl);
     } catch (error) {
       host.showStatus(error.message, "error");
-    } finally {
       host.submitting = false;
     }
   }
 
-  function cancelReview(host) {
+  function editReadings(host) {
     reset(host);
-    host.showStatus("Preflight review dismissed. You can edit values and re-run.", "info");
+    host.showStatus("Edit the readings, then validate them again.", "info");
   }
 
   window.VeederPreflightSection = {
     reset,
     canConfirm,
     runPreflight,
-    confirmAndTransmit,
-    cancelReview,
+    saveReadings,
+    editReadings,
   };
 })();

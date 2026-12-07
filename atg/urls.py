@@ -1,37 +1,23 @@
-from django.urls import path, include
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
+
 from .views.api_views import (
-    VeederTicketViewSet,
+    StoreTankProfileAPIView,
+    StoreViewSet,
+    VeederReadingBatchCreateAPIView,
+    VeederReadingsPreflightAPIView,
     VeederReadingViewSet,
     VeederStatsView,
-    StoreViewSet,
-    StoreTankProfileAPIView,
-    VeederQuickCaptureAPIView,
-    VeederReadingsPreflightAPIView,
     VerifyTankCapacityAPIView,
 )
-from .views.review_api_views import (
-    FuelTypeListAPIView,
-    VeederReviewQueueDetailAPIView,
-    VeederReviewQueueFinalizeAPIView,
-    VeederReviewQueueListAPIView,
-)
-from .views.ticket_views import VeederUploadView
-from .views.dashboard_views import VeederListView, VeederDetailView
-from .views.review_views import VeederReviewQueueView
-from .views.remote_ocr_views import (
-    RemoteOCRInstructionsView,
-    RemoteOCRFetchJobView,
-    RemoteOCRResolveJobView,
-)
+from .views.dashboard_views import ReadingBatchDetailView, ReadingHistoryView
+from .views.manual_entry_views import ManualReadingEntryView
 
 app_name = "atg"
 
 router = DefaultRouter()
-router.register(r"tickets", VeederTicketViewSet, basename="ticket")
 router.register(r"readings", VeederReadingViewSet, basename="reading")
 router.register(r"stores", StoreViewSet, basename="store")
-
 
 urlpatterns = [
     path(
@@ -40,29 +26,9 @@ urlpatterns = [
         name="readings_preflight",
     ),
     path(
-        "api/v1/tickets/quick-capture/",
-        VeederQuickCaptureAPIView.as_view(),
-        name="ticket_quick_capture",
-    ),
-    path(
-        "api/v1/review-queue/",
-        VeederReviewQueueListAPIView.as_view(),
-        name="veeder_review_queue_list",
-    ),
-    path(
-        "api/v1/review-queue/fuel-types/",
-        FuelTypeListAPIView.as_view(),
-        name="veeder_review_queue_fuel_types",
-    ),
-    path(
-        "api/v1/review-queue/<str:ticket_id>/",
-        VeederReviewQueueDetailAPIView.as_view(),
-        name="veeder_review_queue_detail",
-    ),
-    path(
-        "api/v1/review-queue/<str:ticket_id>/finalize/",
-        VeederReviewQueueFinalizeAPIView.as_view(),
-        name="veeder_review_queue_finalize",
+        "api/v1/reading-batches/",
+        VeederReadingBatchCreateAPIView.as_view(),
+        name="reading_batch_create",
     ),
     path("api/v1/", include(router.urls)),
     path("api/v1/stats/", VeederStatsView.as_view(), name="veeder_stats"),
@@ -76,23 +42,11 @@ urlpatterns = [
         VerifyTankCapacityAPIView.as_view(),
         name="verify_tank_capacity",
     ),
+    path("entry/", ManualReadingEntryView.as_view(), name="manual_entry"),
+    path("history/", ReadingHistoryView.as_view(), name="reading_history"),
     path(
-        "api/v1/remote-ocr/instructions/",
-        RemoteOCRInstructionsView.as_view(),
-        name="remote_ocr_instructions",
+        "history/<str:pk>/",
+        ReadingBatchDetailView.as_view(),
+        name="reading_batch_detail",
     ),
-    path(
-        "api/v1/remote-ocr/fetch-job/",
-        RemoteOCRFetchJobView.as_view(),
-        name="remote_ocr_fetch",
-    ),
-    path(
-        "api/v1/remote-ocr/resolve-job/",
-        RemoteOCRResolveJobView.as_view(),
-        name="remote_ocr_resolve",
-    ),
-    path("upload/", VeederUploadView.as_view(), name="ticket_upload"),
-    path("review-queue/", VeederReviewQueueView.as_view(), name="review_queue"),
-    path("archive/", VeederListView.as_view(), name="veeder_list"),
-    path("archive/<str:pk>/", VeederDetailView.as_view(), name="veeder_detail"),
 ]
