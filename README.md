@@ -106,6 +106,12 @@ docker compose run --rm --no-deps web black .
 Use focused tests during development, then run the broadest practical
 verification before completing substantial work.
 
+## Linode releases
+
+The [Linode release runbook](docs/linode-release.md) covers building the
+production image, staging the PostgreSQL import, verifying the release, and
+rehearsing rollback before switching public traffic.
+
 ## Public Repository Rules
 
 This is public-repository documentation and source code.

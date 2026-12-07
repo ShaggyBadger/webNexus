@@ -14,7 +14,10 @@ import tempfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
-from media_manifest import scan_media
+if __package__:
+    from .media_manifest import scan_media
+else:
+    from media_manifest import scan_media
 
 
 def relative_media_path(value):
