@@ -6,6 +6,17 @@ uploads, backup files, snapshots, and detailed verification reports on the
 server or in approved backup storage. The snapshot contains account password
 hashes.
 
+## Routine updates
+
+On Linode, `~/restart_webnexus.sh` deploys the committed revision in
+`~/webNexus`. It builds the image, collects and publishes static files,
+backs up PostgreSQL before pending migrations, and recreates the web
+container. Use `--dry-run` to preview the steps.
+
+`~/update_system.sh` upgrades Ubuntu packages. Use `--app-only` to pull
+the webNexus release branch and deploy it, or `--with-app` to do both.
+`--health` reports disk, reboot, and website status.
+
 ## Inventory the existing stack
 
 - Record the current Git commit, app service and worker units, timers and
