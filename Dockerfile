@@ -18,6 +18,7 @@ RUN sed '/^mysqlclient==/d' /tmp/requirements.txt > /tmp/requirements-docker.txt
 FROM dependencies AS production
 RUN pip install --no-cache-dir 'gunicorn==27.0.1'
 COPY . /app
+RUN chmod -R a+rX /app
 ARG WEBNEXUS_RELEASE_SHA
 LABEL org.opencontainers.image.revision=$WEBNEXUS_RELEASE_SHA
 ENV DJANGO_SETTINGS_MODULE=thejoshproject.settings_production \
