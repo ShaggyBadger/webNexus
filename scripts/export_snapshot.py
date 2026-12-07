@@ -102,7 +102,7 @@ def table_manifest(cursor):
     return tables
 
 
-def export_snapshot(connection, output):
+def export_snapshot(connection, output, *, preserve_passwords=False):
     with connection.cursor() as cursor:
         cursor.execute("SET SESSION time_zone = '+00:00'")
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -119,6 +119,7 @@ def export_snapshot(connection, output):
             output,
             {
                 "version": 1,
+                **({"purpose": "production"} if preserve_passwords else {}),
                 "source_commit": commit,
                 "django_version": importlib.metadata.version("Django"),
                 "migrations": migrations,
@@ -131,7 +132,11 @@ def export_snapshot(connection, output):
             columns = []
             for column, field_type in entry["columns"]:
                 name = identifier(column)
-                if table == "auth_user" and column == "password":
+                if (
+                    table == "auth_user"
+                    and column == "password"
+                    and not preserve_passwords
+                ):
                     columns.append("'!' AS `password`")
                 elif field_type == "json":
                     # Keep the original JSON number precision and read MySQL's

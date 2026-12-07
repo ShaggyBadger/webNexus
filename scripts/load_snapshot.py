@@ -95,10 +95,10 @@ def require_empty_staging_database():
             raise ValueError("The staging database is not empty")
 
 
-def git(*args):
+def git(*args, checkout=ROOT):
     return subprocess.check_output(
-        ["git", "-c", f"safe.directory={ROOT}", *args],
-        cwd=ROOT,
+        ["git", "-c", f"safe.directory={checkout}", *args],
+        cwd=checkout,
         stderr=subprocess.DEVNULL,
     )
 
@@ -127,7 +127,7 @@ def current_source_schema(header, graph):
     return current, tables
 
 
-def migration_baseline(header, executor):
+def migration_baseline(header, executor, *, checkout=ROOT):
     if header["version"] != 1:
         raise ValueError("Unsupported snapshot version")
     if header["django_version"] != django.get_version():
@@ -135,7 +135,7 @@ def migration_baseline(header, executor):
     commit = header["source_commit"]
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
         raise ValueError("Invalid source commit")
-    git("cat-file", "-e", f"{commit}^{{commit}}")
+    git("cat-file", "-e", f"{commit}^{{commit}}", checkout=checkout)
 
     graph = executor.loader.graph
     source, tables = current_source_schema(header, graph)
@@ -151,7 +151,9 @@ def migration_baseline(header, executor):
         if path.is_relative_to(ROOT):
             relative = path.relative_to(ROOT).as_posix()
             deployed = header["migration_hashes"].get(relative)
-            committed = hashlib.sha256(git("show", f"{commit}:{relative}")).hexdigest()
+            committed = hashlib.sha256(
+                git("show", f"{commit}:{relative}", checkout=checkout)
+            ).hexdigest()
             current = hashlib.sha256(path.read_bytes()).hexdigest()
             if deployed != committed or current != committed:
                 raise ValueError(
@@ -229,7 +231,7 @@ def insert_commands(manifest, schema):
     return commands
 
 
-def import_rows(cursor, rows, manifest, commands):
+def import_rows(cursor, rows, manifest, commands, *, production_verifier=None):
     counts = Counter()
     table = None
     pending = []
@@ -247,11 +249,16 @@ def import_rows(cursor, rows, manifest, commands):
         types = commands[table][1]
         if len(values) != len(types):
             raise ValueError(f"Incorrect number of values for {table}")
-        if table == "auth_user" and values[password_column] != "!":
+        if (
+            table == "auth_user"
+            and production_verifier is None
+            and values[password_column] != "!"
+        ):
             raise ValueError("Source passwords are not allowed in a snapshot")
-        pending.append(
-            tuple(decode(value, field) for value, field in zip(values, types))
-        )
+        decoded = tuple(decode(value, field) for value, field in zip(values, types))
+        if production_verifier is not None:
+            production_verifier.record_source_row(table, manifest[table], decoded)
+        pending.append(decoded)
         counts[table] += 1
     if pending:
         cursor.executemany(commands[table][0], pending)
@@ -267,13 +274,17 @@ def import_rows(cursor, rows, manifest, commands):
     return sum(counts.values())
 
 
-def reset_sequences(cursor):
+def sequence_columns(cursor):
     cursor.execute(
         "SELECT table_name, column_name FROM information_schema.columns "
         "WHERE table_schema = current_schema() "
         "AND (is_identity = 'YES' OR column_default LIKE 'nextval(%')"
     )
-    for table, column in cursor.fetchall():
+    return cursor.fetchall()
+
+
+def reset_sequences(cursor):
+    for table, column in sequence_columns(cursor):
         cursor.execute(
             f"SELECT setval(pg_get_serial_sequence(%s, %s), "
             f"GREATEST(COALESCE(MAX({quote(column)}), 1), 1), "
@@ -334,11 +345,17 @@ def write_media_references(path, schema):
                 output.write("\n")
 
 
-def load(snapshot, media_references):
-    require_empty_staging_database()
+def load(snapshot, media_references, *, production_verifier=None, checkout=ROOT):
+    if production_verifier is None:
+        require_empty_staging_database()
     with snapshot.open(encoding="utf-8") as rows:
         header = json.loads(next(rows))
-        baseline, manifest = migration_baseline(header, MigrationExecutor(connection))
+        expected_purpose = "production" if production_verifier is not None else None
+        if header.get("purpose") != expected_purpose:
+            raise ValueError("Snapshot purpose does not match the selected importer")
+        baseline, manifest = migration_baseline(
+            header, MigrationExecutor(connection), checkout=checkout
+        )
         with transaction.atomic(), connection.cursor() as cursor:
             schema = schema_columns(cursor)
             commands = insert_commands(manifest, schema)
@@ -346,12 +363,26 @@ def load(snapshot, media_references):
                 quote(table) for table in schema if table != "django_migrations"
             )
             cursor.execute(f"TRUNCATE {tables} RESTART IDENTITY")
-            imported = import_rows(cursor, rows, manifest, commands)
+            imported = import_rows(
+                cursor,
+                rows,
+                manifest,
+                commands,
+                production_verifier=production_verifier,
+            )
             cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             unresolved = unresolved_document_links(cursor, baseline)
             reset_sequences(cursor)
-            write_media_references(media_references, schema)
+            if production_verifier is None:
+                write_media_references(media_references, schema)
+            else:
+                production_verifier.record_imported_database(cursor, schema)
     call_command("migrate", interactive=False, verbosity=0)
+    if production_verifier is not None:
+        with connection.cursor() as cursor:
+            migrated_schema = schema_columns(cursor)
+            production_verifier.verify_migrated_database(cursor, migrated_schema)
+        write_media_references(media_references, migrated_schema)
     print(
         f"Imported {imported} source rows into PostgreSQL. "
         f"Preserved {unresolved} document links without a matching source object."
