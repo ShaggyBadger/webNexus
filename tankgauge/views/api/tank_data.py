@@ -6,6 +6,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
+from ...logic.capacity_resolution import CapacityResolutionService
 from ...logic.mode_resolver import ModeResolver
 from ...logic.curve_generator import generate_inch_gallon_curve
 from ...logic.store_lookup import get_store_by_any_id
@@ -112,6 +113,7 @@ class StoreTanksAPIView(APIView):
             "fuel_type": mapping.fuel_type,
             "tank_type_name": mapping.tank_type.name if mapping.tank_type else None,
             "capacity": legacy_limits["capacity_gallons"],
+            "ullage_capacity": CapacityResolutionService.resolve_ullage_capacity(mapping),
             "max_depth": legacy_limits["max_depth_inches"],
             "limits_source": legacy_limits["source"],
             "available_modes": [mode.to_dict() for mode in available_modes],

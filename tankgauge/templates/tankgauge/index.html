@@ -6,7 +6,7 @@
 {% block extra_head %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.min.js"></script>
 <link rel="stylesheet" href="{% static 'tankgauge/css/tankgauge.css' %}" />
-<link rel="stylesheet" href="{% static 'tankgauge/css/tankgauge_spa.css' %}" />
+<link rel="stylesheet" href="{% static 'tankgauge/css/tankgauge_spa.css' %}?v=20261211b" />
 {% endblock %}
 
 {% block content %}
@@ -75,7 +75,7 @@
         <div class="mb-3" x-show="storeData" x-cloak>
             <a
                 class="btn btn-primary btn-tactical-olive mono fw-bold w-100"
-                :href="`/tankcharts/store/${storeData.store_num}/`"
+                :href="storeData ? `/tankcharts/store/${storeData.store_num}/` : null"
                 target="_blank"
                 rel="noopener"
             >
@@ -128,29 +128,39 @@
 
         <div class="mb-3 p-2 bg-dark rounded border border-secondary mono">
             <strong>TARGET:</strong> <span x-text="selectedTank?.fuel_type.toUpperCase()"></span><br>
-            <strong>MAX CAPACITY:</strong> <span x-text="selectedLimits?.capacity_gallons !== null && selectedLimits?.capacity_gallons !== undefined ? selectedLimits.capacity_gallons + ' Gal' : 'Unknown'"></span><br>
-            <strong>LIMIT SOURCE:</strong>
-            <span
-                class="badge"
-                :class="selectedLimits?.source === 'VEEDER' ? 'bg-warning text-dark' : selectedLimits?.source === 'OFFICIAL' ? 'bg-secondary text-light' : selectedLimits?.source === 'GENERATED' ? 'bg-info text-dark' : 'bg-dark text-light border border-secondary'"
-                x-text="selectedLimits?.source || 'UNAVAILABLE'"
-            ></span>
-        </div>
-
-        <div class="row g-3 mb-3">
-            <div class="col-12 col-md-6">
-                <label class="form-label mono text-muted-custom">GROSS_GALLONS_DELIVERED</label>
-                <input type="number" step="any" inputmode="decimal" class="form-control tactical-input" x-model="inputs.deliveryGallons" x-ref="deliveryGallonsInput">
-            </div>
-            <div class="col-12 col-md-6">
-                <label class="form-label mono text-muted-custom">CURRENT_MEASURED_INCHES</label>
-                <input type="number" step="any" inputmode="decimal" class="form-control tactical-input" x-model="inputs.currentInches">
+            <div x-show="!usingUllage">
+                <strong>MAX CAPACITY:</strong> <span x-text="selectedLimits?.capacity_gallons != null ? selectedLimits.capacity_gallons + ' Gal' : 'Unknown'"></span><br>
+                <strong>LIMIT SOURCE:</strong>
+                <span
+                    class="badge"
+                    :class="selectedLimits?.source === 'VEEDER' ? 'bg-warning text-dark' : selectedLimits?.source === 'OFFICIAL' ? 'bg-secondary text-light' : selectedLimits?.source === 'GENERATED' ? 'bg-info text-dark' : 'bg-dark text-light border border-secondary'"
+                    x-text="selectedLimits?.source || 'UNAVAILABLE'"
+                ></span>
             </div>
         </div>
 
-        <div class="mono small text-muted-custom mb-3" x-show="!canCalculate" x-cloak>
-            Enter both delivery gallons and current inches to enable calculation.
+        <div class="d-grid gap-3 mb-3">
+            <div>
+                <label for="delivery-gallons" class="form-label mono text-muted-custom">Delivery gallons</label>
+                <input id="delivery-gallons" type="number" min="0" step="any" inputmode="decimal" class="form-control tactical-input" x-model="inputs.deliveryGallons" @input="invalidateCalculation()" x-ref="deliveryGallonsInput">
+            </div>
+            <div>
+                <label for="current-inches" :for="usingUllage ? 'current-ullage' : 'current-inches'" class="form-label mono text-muted-custom" x-text="usingUllage ? 'Current Gravitate ullage (gal)' : 'Current measured inches'">Current measured inches</label>
+                <input id="current-inches" type="number" min="0" step="any" inputmode="decimal" class="form-control tactical-input" x-show="!usingUllage" x-model="inputs.currentInches" @input="invalidateCalculation()">
+                <input id="current-ullage" type="text" inputmode="decimal" class="form-control tactical-input" x-show="usingUllage" x-model="inputs.currentUllage" @input="invalidateCalculation()" aria-describedby="ullage-help" x-cloak>
+            </div>
+            <div>
+                <div class="form-check form-switch reading-switch mb-0">
+                    <input id="reading-ullage" type="checkbox" role="switch" class="form-check-input" :checked="usingUllage" :disabled="!ullageCapacity" @change="setReadingMode($event.target.checked ? 'gravitate_ullage' : 'measured_inches')" :aria-describedby="ullageCapacity ? null : 'ullage-unavailable'">
+                    <label for="reading-ullage" class="form-check-label">Use Gravitate ullage</label>
+                </div>
+                <p id="ullage-help" class="small text-muted-custom mb-0" x-show="usingUllage" x-cloak>Enter the gallons remaining to full before delivery.</p>
+                <p class="small text-tactical-danger mt-1 mb-0" role="status" x-show="usingUllage && inputs.currentUllage.trim() && ullageGallons === null" x-cloak>Enter gallons as a number, such as 4000 or 4,000.</p>
+                <p id="ullage-unavailable" class="small text-muted-custom mb-0" x-show="!ullageCapacity" x-cloak>Gravitate ullage requires a confirmed full capacity for this tank.</p>
+            </div>
         </div>
+
+        <p class="text-tactical-danger mb-3" role="alert" x-show="calculationError" x-text="calculationError" x-cloak></p>
 
         <button class="btn btn-primary btn-tactical-olive mono fw-bold w-100" @click="calculateTelemetry()" :disabled="loading.calculate || !canCalculate">
             <span x-show="!loading.calculate">CALCULATE TELEMETRY</span>
@@ -165,7 +175,7 @@
                 <template x-if="results.status === 'SUCCESS'">
                     <div class="mono">
                         <div class="mb-3 small text-muted-custom" x-show="activeProfile" x-cloak>
-                            MODE: <span x-text="resolvedDisplayMode"></span>
+                            MODE: <span x-text="activeProfile?.mode"></span>
                         </div>
 
                         <div class="result-panel">
@@ -173,6 +183,10 @@
                                 <div class="result-item">
                                     <div class="result-label">CURRENT GALLONS</div>
                                     <div class="result-value" x-text="activeProfile?.initial_gallons + ' Gal'"></div>
+                                </div>
+                                <div class="result-item" x-show="results.input_mode === 'gravitate_ullage'" x-cloak>
+                                    <div class="result-label">ESTIMATED CURRENT INCHES</div>
+                                    <div class="result-value" x-text="activeProfile?.initial_inches + ' in'"></div>
                                 </div>
                                 <div class="result-item">
                                     <div class="result-label">90% WILL HOLD</div>
@@ -184,12 +198,15 @@
                                 </div>
                                 <div class="result-item">
                                     <div class="result-label">EST. END INCHES</div>
-                                    <div class="result-value" x-text="activeProfile?.estimated_ending_inches + ' in'"></div>
+                                    <div class="result-value" x-text="activeProfile?.estimated_ending_inches == null ? 'Unavailable' : activeProfile.estimated_ending_inches + ' in'"></div>
                                 </div>
                             </div>
 
                             <div class="result-source text-muted-custom" x-show="activeProfile" x-cloak>
                                 SOURCE: <span x-text="activeProfile?.data_source"></span>
+                            </div>
+                            <div class="small text-muted-custom mt-2" x-show="results.ullage_capacity" x-cloak>
+                                Full capacity used <span x-text="results.ullage_capacity?.gallons.toLocaleString() + ' gal'"></span>
                             </div>
                         </div>
 
@@ -254,5 +271,5 @@
 
 {% block extra_scripts %}
 <script src="{% static 'js/tankcharts/tank_chart_renderer.js' %}"></script>
-<script src="{% static 'tankgauge/js/tankgauge_spa.js' %}?v=20261206a"></script>
+<script src="{% static 'tankgauge/js/tankgauge_spa.js' %}?v=20261211a"></script>
 {% endblock %}

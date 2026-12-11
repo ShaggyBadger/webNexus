@@ -40,6 +40,23 @@ and foreign-key relationships after the reference list has been reviewed.
 - Use migrations for schema changes and regenerate
   `instructions/database_schema.dbml` afterward.
 
+## Delivery projections
+
+The delivery calculator defaults to measured inches. **Gravitate ullage** takes
+the current gallons remaining to the selected tank’s full capacity before the
+delivery. TankGauge subtracts that reading from full capacity and estimates
+inches with the tank’s chart or geometry. It uses the same full capacity for
+the 90% warning. The option requires a verified physical capacity or an
+official capacity on the assigned tank type, in that order.
+
+The store tanks API includes `ullage_capacity` with numeric `gallons` and a
+`source` of `verified_profile` or `official_tank_type`. It returns `null` when
+neither capacity is available. The existing calculation endpoint accepts
+`current_ullage_gallons` as an alternative to `current_inches` and rechecks
+capacity on the server. Ullage results include `input_mode: "gravitate_ullage"`
+and the capacity used. A projection outside the chart or model’s ending depth
+range still reports the projected gallons and any 90% warning.
+
 ## Focused Verification
 
 ```bash

@@ -5,16 +5,20 @@ function tankGaugeApp() {
     storeData: null,
     tanks: [],
     selectedTank: null,
+    readingMode: "measured_inches",
     inputs: {
       deliveryGallons: "",
       currentInches: "",
+      currentUllage: "",
     },
     results: null,
+    calculationError: null,
     selectedDisplayMode: "MATHEMATICAL",
     activeProfileKey: null,
     chartData: null,
     chartInstance: null,
     chartRequestGeneration: 0,
+    calculationRequestGeneration: 0,
     loading: {
       store: false,
       calculate: false,
@@ -30,11 +34,31 @@ function tankGaugeApp() {
     },
 
     get canCalculate() {
-      return (
-        !!this.selectedTank &&
-        `${this.inputs.deliveryGallons}`.trim() !== "" &&
-        `${this.inputs.currentInches}`.trim() !== ""
-      );
+      const validReading = this.usingUllage
+        ? this.ullageCapacity !== null && this.ullageGallons !== null
+        : this.isNonnegativeNumber(this.inputs.currentInches);
+      return !!this.selectedTank && validReading && this.isNonnegativeNumber(this.inputs.deliveryGallons);
+    },
+
+    get usingUllage() {
+      return this.readingMode === "gravitate_ullage";
+    },
+
+    get ullageCapacity() {
+      return this.results?.ullage_capacity ?? this.selectedTank?.ullage_capacity ?? null;
+    },
+
+    get ullageGallons() {
+      const raw = this.inputs.currentUllage.trim();
+      if (!/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/.test(raw)) {
+        return null;
+      }
+      const gallons = Number(raw.replaceAll(",", ""));
+      return Number.isFinite(gallons) ? gallons : null;
+    },
+
+    isNonnegativeNumber(value) {
+      return String(value).trim() !== "" && Number.isFinite(Number(value)) && Number(value) >= 0;
     },
 
     get activeProfile() {
@@ -175,14 +199,37 @@ function tankGaugeApp() {
     },
 
     resetTankState() {
+      this.invalidateCalculation();
       this.selectedTank = null;
       this.selectedDisplayMode = "MATHEMATICAL";
+      this.readingMode = "measured_inches";
       this.inputs.deliveryGallons = "";
       this.inputs.currentInches = "";
-      this.results = null;
-      this.activeProfileKey = null;
+      this.inputs.currentUllage = "";
       this.chartData = null;
       this.destroyChart();
+    },
+
+    invalidateCalculation() {
+      this.calculationRequestGeneration += 1;
+      if (this.loading.calculate || this.results || this.calculationError) {
+        this.info = null;
+      }
+      this.loading.calculate = false;
+      this.calculationError = null;
+      if (this.results) {
+        this.results = null;
+        this.activeProfileKey = null;
+        this.step = Math.min(this.step, 3);
+        this.renderChart();
+      }
+    },
+
+    setReadingMode(mode) {
+      if (this.readingMode !== mode) {
+        this.readingMode = mode;
+        this.invalidateCalculation();
+      }
     },
 
     preferredModeForTank(tank) {
@@ -232,6 +279,9 @@ function tankGaugeApp() {
       }
 
       this.selectedDisplayMode = mode;
+      if (this.loading.calculate) {
+        this.invalidateCalculation();
+      }
       this.activeProfileKey = this.resolvedDisplayMode;
 
       if (this.canCalculate && !this.loading.calculate) {
@@ -255,7 +305,7 @@ function tankGaugeApp() {
         return null;
       }
       return {
-        label: "Current Reading",
+        label: this.results.input_mode === "gravitate_ullage" ? "Estimated current level" : "Current Reading",
         data: [{ x: profile.initial_inches, y: profile.initial_gallons }],
         backgroundColor: "#50fa7b",
         borderColor: "#ffffff",
@@ -451,12 +501,15 @@ function tankGaugeApp() {
       this.chartRequestGeneration += 1;
       const switchingTanks = this.selectedTank && this.selectedTank.id !== tank.id;
       if (switchingTanks) {
+        this.invalidateCalculation();
         this.inputs.deliveryGallons = "";
         this.inputs.currentInches = "";
-        this.results = null;
-        this.activeProfileKey = null;
+        this.inputs.currentUllage = "";
       }
       this.selectedTank = tank;
+      if (!tank.ullage_capacity) {
+        this.readingMode = "measured_inches";
+      }
       this.destroyChart();
       this.chartData = null;
       this.selectedDisplayMode = this.preferredModeForTank(tank);
@@ -474,6 +527,8 @@ function tankGaugeApp() {
       }
 
       this.loading.calculate = true;
+      const requestGeneration = ++this.calculationRequestGeneration;
+      this.calculationError = null;
       this.clearMessages();
       this.info = "Running telemetry calculation...";
 
@@ -483,16 +538,24 @@ function tankGaugeApp() {
           fuel_type: this.selectedTank.fuel_type,
           tank_id: this.selectedTank.id,
           tank_index: this.selectedTank.tank_index,
-          current_inches: parseFloat(this.inputs.currentInches),
-          delivery_gallons: parseFloat(this.inputs.deliveryGallons),
+          delivery_gallons: Number(this.inputs.deliveryGallons),
           display_mode: this.selectedDisplayMode,
         };
+        if (this.usingUllage) {
+          payload.current_ullage_gallons = this.ullageGallons;
+        } else {
+          payload.current_inches = Number(this.inputs.currentInches);
+        }
 
-        this.results = await this.apiPost(
+        const result = await this.apiPost(
           "/tankgauge/api/calculate-tank/",
           payload,
           "Calculation failed.",
         );
+        if (requestGeneration !== this.calculationRequestGeneration) {
+          return;
+        }
+        this.results = result;
         if (this.results.status === "SUCCESS") {
           this.activeProfileKey = this.results.mode;
         } else {
@@ -503,10 +566,14 @@ function tankGaugeApp() {
         this.scrollToStep("resultsStepCard");
         this.renderChart();
       } catch (error) {
-        this.error = error.message;
-        this.info = null;
+        if (requestGeneration === this.calculationRequestGeneration) {
+          this.calculationError = error.message;
+          this.info = null;
+        }
       } finally {
-        this.loading.calculate = false;
+        if (requestGeneration === this.calculationRequestGeneration) {
+          this.loading.calculate = false;
+        }
       }
     },
 

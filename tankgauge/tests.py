@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import tempfile
 from datetime import timedelta
@@ -23,6 +24,7 @@ from tankgauge.admin.store_admin import StoreTankMappingAdmin
 from tankgauge.logic.curve_generator import generate_inch_gallon_curve
 from tankgauge.logic.capacity_resolution import CapacityResolutionService
 from tankgauge.logic.estimation_service import EstimationService
+from tankgauge.logic.geometry import GeometryEngine
 from tankgauge.logic.tank_lookup import (
     get_mapping_resolution_metrics,
     get_store_and_preset_status,
@@ -801,6 +803,169 @@ class EstimationAndApiTests(APITestCase):
         self.assertIsInstance(error.get("message"), str)
         self.assertIsInstance(error.get("details"), dict)
         self.assertIn("trace_id", error)
+
+
+class DeliveryUllageTests(APITestCase):
+    def setUp(self):
+        self.store = Store.objects.create(store_num=3210, store_name="Delivery Fixture")
+        self.tank_type = TankType.objects.create(capacity=10000, max_depth=100)
+        self.mapping = StoreTankMapping.objects.create(
+            store=self.store, tank_type=self.tank_type, fuel_type="diesel", tank_index=1
+        )
+        TankChart.objects.bulk_create(
+            TankChart(
+                tank_type=self.tank_type,
+                tank_name="Fixture",
+                inches=inches,
+                gallons=gallons,
+            )
+            for inches, gallons in [(0, 0), (50, 5000), (75, 8000), (100, 10000)]
+        )
+        self.payload = {
+            "store_id": str(self.store.store_num),
+            "tank_id": str(self.mapping.id),
+            "fuel_type": "diesel",
+            "delivery_gallons": 1500,
+        }
+
+    def calculate(self, **fields):
+        return self.client.post(
+            reverse("tankgauge:calculate_tank_api"),
+            self.payload | fields,
+            format="json",
+        )
+
+    def listed_capacity(self):
+        response = self.client.get(
+            reverse("tankgauge:store_tanks_api", args=[self.store.store_num])
+        )
+        return response.data["data"]["tanks"][0]["ullage_capacity"]
+
+    def test_capacity_precedence_and_recheck(self):
+        self.assertEqual(
+            self.listed_capacity(), {"gallons": 10000, "source": "official_tank_type"}
+        )
+        self.mapping.physical_capacity_gallons = Decimal("9500.125")
+        self.mapping.capacity_verified = True
+        self.mapping.save()
+        result = self.calculate(current_ullage_gallons=4000).data["data"]
+        self.assertEqual(
+            result["ullage_capacity"],
+            {"gallons": 9500.125, "source": "verified_profile"},
+        )
+        self.assertEqual(result["ullage_capacity"], self.listed_capacity())
+        self.assertEqual(result["initial_inches"], 54.17)
+        self.assertEqual(
+            result["active_profile"]["capacity"]["capacity_gallons"], 9500.125
+        )
+
+        self.mapping.capacity_verified = False
+        self.mapping.save()
+        self.tank_type.capacity = None
+        self.tank_type.save(update_fields=["capacity"])
+        self.assertIsNone(self.listed_capacity())
+        response = self.calculate(current_ullage_gallons=4000)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"]["code"], "ullage_capacity_unavailable")
+
+    def test_rejects_invalid_readings(self):
+        for fields in (
+            {},
+            {"current_ullage_gallons": 0, "current_inches": 0},
+            {"current_ullage_gallons": -1},
+            {"current_ullage_gallons": "NaN"},
+            {"current_ullage_gallons": "Infinity"},
+        ):
+            with self.subTest(fields=fields):
+                response = self.calculate(**fields)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data["error"]["code"], "validation_error")
+                self.assertTrue(response.data["error"]["message"])
+        response = self.calculate(current_ullage_gallons=10001)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"]["code"], "ullage_above_capacity")
+
+        response = self.client.post(
+            reverse("tankgauge:calculate_tank_api"),
+            "null",
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"]["code"], "validation_error")
+
+    def test_official_ullage_interpolates_and_preserves_measured_contract(self):
+        result = self.calculate(current_ullage_gallons=4000).data["data"]
+        self.assertEqual(result["input_mode"], "gravitate_ullage")
+        self.assertEqual(result["mode"], "OFFICIAL")
+        self.assertEqual(
+            (result["initial_gallons"], result["final_gallons"]), (6000, 7500)
+        )
+        self.assertEqual(
+            (result["initial_inches"], result["final_inches"]), (58.33, 70.83)
+        )
+
+        measured = self.calculate(current_inches=50).data["data"]
+        self.assertNotIn("input_mode", measured)
+        self.assertNotIn("ullage_capacity", measured)
+        self.assertEqual(
+            (measured["initial_gallons"], measured["final_gallons"]), (5000, 6500)
+        )
+
+    def test_mathematical_ullage_uses_geometry_when_chart_cannot_resolve(self):
+        length = 10000 * 231 / (math.pi * 50**2)
+        TankEstimation.objects.create(
+            tank_mapping=self.mapping,
+            radius=50,
+            length=length,
+            confidence=0.9,
+            sample_count=8,
+            algorithm_version=GeometryEngine.VERSION,
+        )
+        self.tank_type.charts.filter(gallons__gt=5000).delete()
+        result = self.calculate(
+            current_ullage_gallons=4000, display_mode="OFFICIAL"
+        ).data["data"]
+        self.assertIsNone(result["profiles"]["OFFICIAL"])
+        self.assertEqual(result["mode"], "MATHEMATICAL")
+        self.assertEqual(
+            (result["initial_gallons"], result["final_gallons"]), (6000, 7500)
+        )
+        engine = GeometryEngine()
+        self.assertAlmostEqual(
+            engine.volume_from_depth(50, length, result["initial_inches"]),
+            6000,
+            delta=2,
+        )
+        self.assertAlmostEqual(
+            engine.volume_from_depth(50, length, result["final_inches"]), 7500, delta=2
+        )
+
+    def test_depth_boundaries_and_fill_warning(self):
+        for ullage, depth in ((0, 100), (10000, 0)):
+            with self.subTest(ullage=ullage):
+                result = self.calculate(
+                    current_ullage_gallons=ullage, delivery_gallons=0
+                ).data["data"]
+                self.assertEqual(result["initial_gallons"], 10000 - ullage)
+                self.assertEqual(result["initial_inches"], depth)
+
+        for delivery, warns in ((3000, False), (3000.5, True), (4500, True)):
+            with self.subTest(delivery=delivery):
+                result = self.calculate(
+                    current_ullage_gallons=4000, delivery_gallons=delivery
+                ).data["data"]
+                self.assertEqual(result["no_fit_warning"], warns)
+                self.assertEqual(result["final_gallons"], int(6000 + delivery))
+                if delivery == 4500:
+                    self.assertIsNone(result["final_inches"])
+                    self.assertIsNone(
+                        result["active_profile"]["estimated_ending_inches"]
+                    )
+
+        self.tank_type.charts.filter(gallons__gt=5000).delete()
+        response = self.calculate(current_ullage_gallons=4000)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"]["code"], "ullage_depth_unavailable")
 
 
 class SyncCommandTests(TestCase):

@@ -36,6 +36,21 @@ class CapacityResolutionService:
 
     LEGACY_WARNING = "legacy_capacity_unverified"
 
+    @staticmethod
+    def resolve_ullage_capacity(mapping) -> dict | None:
+        """Return the confirmed full capacity used with a current ullage reading."""
+        if mapping is None:
+            return None
+
+        capacity = mapping.physical_capacity_gallons
+        if mapping.capacity_verified and capacity is not None and capacity > 0:
+            return {"gallons": float(capacity), "source": "verified_profile"}
+
+        capacity = mapping.tank_type.capacity if mapping.tank_type else None
+        if capacity is not None and capacity > 0:
+            return {"gallons": capacity, "source": "official_tank_type"}
+        return None
+
     def resolve_mapping(self, mapping) -> CapacityResolution:
         """Resolve capacity for a mapped tank without mutating database state."""
 

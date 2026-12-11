@@ -175,6 +175,25 @@
   width: 100%;
 }
 
+.tankgauge-spa .reading-switch .form-check-input {
+  border-color: #697077;
+  margin-top: 0.875rem;
+}
+
+.tankgauge-spa .reading-switch .form-check-input:checked {
+  background-color: #8b531d;
+  border-color: var(--status-amber);
+}
+
+.tankgauge-spa .reading-switch .form-check-input:focus-visible {
+  outline: 2px solid var(--status-amber);
+  outline-offset: 2px;
+}
+
+.tankgauge-spa .reading-switch .form-check-label {
+  padding-block: 0.625rem;
+}
+
 .tankgauge-spa .tank-option {
   border-width: 2px;
   min-height: 52px;

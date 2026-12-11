@@ -48,6 +48,9 @@ def perform_tank_calc(
     delivery_gallons,
     virtual_meta=None,
     display_mode="AUTO",
+    *,
+    current_ullage_gallons=None,
+    ullage_full_capacity=None,
 ):
     """
     OPERATIONAL FLOW:
@@ -65,6 +68,11 @@ def perform_tank_calc(
     """
     mode_resolver = ModeResolver()
     requested_mode = mode_resolver.parse_display_mode(display_mode)
+    ullage_starting_gallons = (
+        ullage_full_capacity - current_ullage_gallons
+        if current_ullage_gallons is not None
+        else None
+    )
 
     if tank_mapping:
         tank_type = tank_mapping.tank_type
@@ -106,6 +114,8 @@ def perform_tank_calc(
             virtual_meta=virtual_meta,
             mode=candidate_mode,
             mode_resolver=mode_resolver,
+            ullage_starting_gallons=ullage_starting_gallons,
+            ullage_full_capacity=ullage_full_capacity,
         )
         if profile:
             profiles[candidate_mode] = profile
@@ -276,6 +286,8 @@ def _calculate_profile_for_mode(
     virtual_meta,
     mode,
     mode_resolver,
+    ullage_starting_gallons,
+    ullage_full_capacity,
 ):
     if tank_mapping:
         resolved_mode, source_meta = determine_operating_mode(
@@ -293,18 +305,27 @@ def _calculate_profile_for_mode(
     if resolved_mode != mode or not source_meta:
         return None
 
-    initial_gallons, _ = get_volume_from_depth(
-        tank_mapping,
-        current_inches,
-        mode,
-        source_meta,
-    )
+    from_ullage = ullage_starting_gallons is not None
+    if from_ullage:
+        initial_gallons = ullage_starting_gallons
+        initial_inches = get_depth_from_volume(
+            tank_mapping, initial_gallons, mode, source_meta, require_in_range=True
+        )
+        if initial_inches is None:
+            return None
+    else:
+        initial_inches = current_inches
+        initial_gallons, _ = get_volume_from_depth(
+            tank_mapping, current_inches, mode, source_meta
+        )
+
     final_gallons = initial_gallons + delivery_gallons
     final_inches = get_depth_from_volume(
         tank_mapping,
         final_gallons,
         mode,
         source_meta,
+        require_in_range=from_ullage,
     )
 
     limits = mode_resolver.build_limits_for_mode(
@@ -314,7 +335,9 @@ def _calculate_profile_for_mode(
     )
 
     capacity = 0
-    if limits.capacity_gallons is not None:
+    if from_ullage:
+        capacity = ullage_full_capacity
+    elif limits.capacity_gallons is not None:
         capacity = int(limits.capacity_gallons)
     elif tank_mapping and tank_mapping.tank_type:
         capacity = int(tank_mapping.tank_type.capacity or 0)
@@ -323,6 +346,11 @@ def _calculate_profile_for_mode(
 
     ninety_percent_limit = capacity * 0.9
     gallons_to_ninety = max(0, ninety_percent_limit - initial_gallons)
+    capacity_payload = limits.to_dict()
+    if from_ullage:
+        capacity_payload.update(
+            capacity_gallons=capacity, ninety_percent_gallons=ninety_percent_limit
+        )
 
     if limits.max_depth_inches is not None:
         max_depth = float(limits.max_depth_inches)
@@ -343,17 +371,17 @@ def _calculate_profile_for_mode(
 
     return {
         "mode": mode,
-        "capacity": limits.to_dict(),
+        "capacity": capacity_payload,
         "data_source": source_meta.get("name", mode),
         "confidence": source_meta.get("confidence", 1.0),
         "_confidence_level": limits.confidence.value,
-        "initial_inches": float(current_inches),
+        "initial_inches": float(initial_inches),
         "initial_gallons": int(initial_gallons),
         "delivery_gallons": int(delivery_gallons),
         "fillable_to_90": int(gallons_to_ninety),
         "estimated_ending_gallons": estimated_ending_gallons,
         "estimated_ending_inches": estimated_ending_inches,
-        "max_capacity": int(capacity),
+        "max_capacity": capacity if from_ullage else int(capacity),
         "max_depth": round(max_depth, 2),
         "ninety_limit": int(ninety_percent_limit),
         "no_fit_warning": no_fit_warning,
@@ -394,11 +422,12 @@ def determine_operating_mode(tank_mapping, force_source=None):
             tank_mapping=tank_mapping, is_active=True
         ).first()
         if est:
+            tank_type = tank_mapping.tank_type
             return MODE_MATHEMATICAL, {
                 "name": "MATHEMATICAL_ESTIMATE",
                 "confidence": est.confidence,
                 "estimation": est,
-                "capacity": tank_mapping.tank_type.capacity or 0,
+                "capacity": tank_type.capacity if tank_type else None,
             }
         # Attempt on-the-fly estimation from Veeder data
         service = EstimationService()
@@ -630,7 +659,9 @@ def get_volume_from_depth(tank_mapping, depth, mode, source_meta):
     return 0.0, mode
 
 
-def get_depth_from_volume(tank_mapping, target_gallons, mode, source_meta):
+def get_depth_from_volume(
+    tank_mapping, target_gallons, mode, source_meta, *, require_in_range=False
+):
     """
     Translates volume to depth using the designated mode.
     """
@@ -654,11 +685,19 @@ def get_depth_from_volume(tank_mapping, target_gallons, mode, source_meta):
             store=store,
             tank_index=tank_index,
             prefer_generated=prefer_generated,
+            require_in_range=require_in_range,
         )
 
     if mode == MODE_MATHEMATICAL:
         estimation = source_meta.get("estimation")
         engine = GeometryEngine()
+        if require_in_range:
+            max_depth = 2 * estimation.radius
+            max_gallons = engine.volume_from_depth(
+                estimation.radius, estimation.length, max_depth
+            )
+            if target_gallons > max_gallons:
+                return None
         depth = engine.depth_from_volume(
             estimation.radius, estimation.length, target_gallons
         )
@@ -719,7 +758,13 @@ def _get_volume_from_chart(
 
 
 def _get_depth_from_chart(
-    tank_type, target_gallons, store=None, tank_index=None, prefer_generated=False
+    tank_type,
+    target_gallons,
+    store=None,
+    tank_index=None,
+    prefer_generated=False,
+    *,
+    require_in_range=False,
 ):
     """Internal: Original chart-based depth lookup."""
 
@@ -739,11 +784,13 @@ def _get_depth_from_chart(
         chart_qs = TankChart.objects.filter(tank_type=tank_type, is_official=True)
 
     if not chart_qs.exists():
-        return 0.0
+        return None if require_in_range else 0.0
 
     # BOUNDARY_CHECK: Handle target exceeding chart capacity
     max_entry = chart_qs.order_by("-gallons").first()
     if max_entry and target_gallons >= max_entry.gallons:
+        if require_in_range and target_gallons > max_entry.gallons:
+            return None
         return float(max_entry.inches)
 
     # BRACKETING: Find entries that bracket the target gallons
@@ -755,7 +802,7 @@ def _get_depth_from_chart(
     )
 
     if not lower_entry:
-        return 0.0
+        return None if require_in_range else 0.0
 
     if upper_entry:
         if lower_entry == upper_entry or lower_entry.gallons == upper_entry.gallons:
@@ -768,4 +815,4 @@ def _get_depth_from_chart(
         depth = x1 + (target_gallons - y1) * (x2 - x1) / (y2 - y1)
         return round(float(depth), 2)
 
-    return float(lower_entry.inches)
+    return None if require_in_range else float(lower_entry.inches)

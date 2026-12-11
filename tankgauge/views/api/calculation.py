@@ -5,10 +5,15 @@ from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
 from ...logic.calculations import perform_tank_calc
+from ...logic.capacity_resolution import CapacityResolutionService
 from ...logic.tank_lookup import get_store_and_preset_status, get_tank_mapping
 from ...models import StoreTankMapping
 from ...serializers import CalcRequestSerializer
-from .error_contract import drf_error_response, drf_success_response
+from .error_contract import (
+    drf_error_response,
+    drf_success_response,
+    flatten_serializer_errors,
+)
 
 logger = logging.getLogger("tankgauge")
 
@@ -22,6 +27,15 @@ class CalculateTankAPIView(APIView):
     def post(self, request):
         serializer = CalcRequestSerializer(data=request.data)
         if not serializer.is_valid():
+            message = "Request payload is invalid."
+            fields = request.data if isinstance(request.data, dict) else {}
+            if "current_ullage_gallons" in fields or "current_inches" not in fields:
+                reading_errors = serializer.errors.get("non_field_errors")
+                message = (
+                    str(reading_errors[0])
+                    if reading_errors
+                    else flatten_serializer_errors(serializer.errors)
+                )
             logger.warning(
                 "CALC_REQUEST_INVALID",
                 extra={
@@ -32,7 +46,7 @@ class CalculateTankAPIView(APIView):
             return drf_error_response(
                 request=request,
                 code="validation_error",
-                message="Request payload is invalid.",
+                message=message,
                 details=serializer.errors,
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
@@ -42,7 +56,8 @@ class CalculateTankAPIView(APIView):
         fuel_type = data["fuel_type"]
         tank_id = data.get("tank_id")
         tank_index = data.get("tank_index")
-        current_inches = data["current_inches"]
+        current_inches = data.get("current_inches")
+        ullage = data.get("current_ullage_gallons")
         delivery_gallons = data["delivery_gallons"]
         display_mode = data.get("display_mode", "AUTO")
 
@@ -110,6 +125,26 @@ class CalculateTankAPIView(APIView):
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
+        full_capacity = None
+        if ullage is not None:
+            ullage_capacity = CapacityResolutionService.resolve_ullage_capacity(mapping)
+            if ullage_capacity is None:
+                return drf_error_response(
+                    request=request,
+                    code="ullage_capacity_unavailable",
+                    message="This tank needs a confirmed full capacity. Use measured inches.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            full_capacity = ullage_capacity["gallons"]
+            if ullage > full_capacity:
+                return drf_error_response(
+                    request=request,
+                    code="ullage_above_capacity",
+                    message="Current ullage cannot exceed the tank's full capacity.",
+                    details={"full_capacity_gallons": full_capacity},
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+
         try:
             result = perform_tank_calc(
                 mapping,
@@ -117,7 +152,20 @@ class CalculateTankAPIView(APIView):
                 delivery_gallons,
                 virtual_meta=virtual_meta,
                 display_mode=display_mode,
+                current_ullage_gallons=ullage,
+                ullage_full_capacity=full_capacity,
             )
+            if ullage is not None:
+                if result["status"] == "UNAVAILABLE":
+                    return drf_error_response(
+                        request=request,
+                        code="ullage_depth_unavailable",
+                        message="The tank chart or model cannot estimate the starting depth from this ullage. Check the reading or use measured inches.",
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                    )
+                result.update(
+                    input_mode="gravitate_ullage", ullage_capacity=ullage_capacity
+                )
             final_gallons = result.get("final_gallons")
             logger.info(
                 "CALC_SUCCESS",

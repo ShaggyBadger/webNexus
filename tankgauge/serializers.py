@@ -1,3 +1,5 @@
+import math
+
 from rest_framework import serializers
 
 
@@ -6,13 +8,30 @@ class CalcRequestSerializer(serializers.Serializer):
     fuel_type = serializers.CharField(required=True)
     tank_id = serializers.CharField(required=False, allow_blank=True)
     tank_index = serializers.IntegerField(required=False, allow_null=True)
-    current_inches = serializers.FloatField(required=True, min_value=0)
+    current_inches = serializers.FloatField(required=False, min_value=0)
+    current_ullage_gallons = serializers.FloatField(required=False, min_value=0)
     delivery_gallons = serializers.FloatField(required=True, min_value=0)
     display_mode = serializers.ChoiceField(
         required=False,
         choices=["AUTO", "OFFICIAL", "MATHEMATICAL"],
         default="AUTO",
     )
+
+    def validate(self, attrs):
+        readings = [
+            field
+            for field in ("current_inches", "current_ullage_gallons")
+            if field in attrs
+        ]
+        if len(readings) != 1:
+            raise serializers.ValidationError(
+                "Enter either measured inches or current Gravitate ullage."
+            )
+        reading = readings[0]
+        for field in (reading, "delivery_gallons"):
+            if not math.isfinite(attrs[field]):
+                raise serializers.ValidationError({field: "Enter a finite number."})
+        return attrs
 
 
 class CalcResponseSerializer(serializers.Serializer):
