@@ -154,7 +154,7 @@
                     <input id="reading-ullage" type="checkbox" role="switch" class="form-check-input" :checked="usingUllage" :disabled="!ullageCapacity" @change="setReadingMode($event.target.checked ? 'gravitate_ullage' : 'measured_inches')" :aria-describedby="ullageCapacity ? null : 'ullage-unavailable'">
                     <label for="reading-ullage" class="form-check-label">Use Gravitate ullage</label>
                 </div>
-                <p id="ullage-help" class="small text-muted-custom mb-0" x-show="usingUllage" x-cloak>Enter the gallons remaining to full before delivery.</p>
+                <p id="ullage-help" class="small text-muted-custom mb-0" x-show="usingUllage" x-cloak>Enter the gallons Gravitate shows remaining to the 90% fill point before delivery.</p>
                 <p class="small text-tactical-danger mt-1 mb-0" role="status" x-show="usingUllage && inputs.currentUllage.trim() && ullageGallons === null" x-cloak>Enter gallons as a number, such as 4000 or 4,000.</p>
                 <p id="ullage-unavailable" class="small text-muted-custom mb-0" x-show="!ullageCapacity" x-cloak>Gravitate ullage requires a confirmed full capacity for this tank.</p>
             </div>

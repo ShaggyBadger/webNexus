@@ -845,19 +845,26 @@ class DeliveryUllageTests(APITestCase):
         self.assertEqual(
             self.listed_capacity(), {"gallons": 10000, "source": "official_tank_type"}
         )
-        self.mapping.physical_capacity_gallons = Decimal("9500.125")
+        self.mapping.physical_capacity_gallons = Decimal("9500.326")
         self.mapping.capacity_verified = True
         self.mapping.save()
         result = self.calculate(current_ullage_gallons=4000).data["data"]
         self.assertEqual(
             result["ullage_capacity"],
-            {"gallons": 9500.125, "source": "verified_profile"},
+            {"gallons": 9500.326, "source": "verified_profile"},
         )
         self.assertEqual(result["ullage_capacity"], self.listed_capacity())
-        self.assertEqual(result["initial_inches"], 54.17)
+        self.assertEqual(result["initial_inches"], 45.5)
         self.assertEqual(
-            result["active_profile"]["capacity"]["capacity_gallons"], 9500.125
+            result["active_profile"]["capacity"]["capacity_gallons"], 9500.326
         )
+
+        response = self.calculate(
+            current_ullage_gallons=8550.2934, delivery_gallons=8550.2934
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["data"]["initial_gallons"], 0)
+        self.assertFalse(response.data["data"]["no_fit_warning"])
 
         self.mapping.capacity_verified = False
         self.mapping.save()
@@ -881,9 +888,10 @@ class DeliveryUllageTests(APITestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response.data["error"]["code"], "validation_error")
                 self.assertTrue(response.data["error"]["message"])
-        response = self.calculate(current_ullage_gallons=10001)
+        response = self.calculate(current_ullage_gallons=9000.01)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["error"]["code"], "ullage_above_capacity")
+        self.assertIn("90%", response.data["error"]["message"])
 
         response = self.client.post(
             reverse("tankgauge:calculate_tank_api"),
@@ -898,10 +906,10 @@ class DeliveryUllageTests(APITestCase):
         self.assertEqual(result["input_mode"], "gravitate_ullage")
         self.assertEqual(result["mode"], "OFFICIAL")
         self.assertEqual(
-            (result["initial_gallons"], result["final_gallons"]), (6000, 7500)
+            (result["initial_gallons"], result["final_gallons"]), (5000, 6500)
         )
         self.assertEqual(
-            (result["initial_inches"], result["final_inches"]), (58.33, 70.83)
+            (result["initial_inches"], result["final_inches"]), (50, 62.5)
         )
 
         measured = self.calculate(current_inches=50).data["data"]
@@ -923,7 +931,7 @@ class DeliveryUllageTests(APITestCase):
         )
         self.tank_type.charts.filter(gallons__gt=5000).delete()
         result = self.calculate(
-            current_ullage_gallons=4000, display_mode="OFFICIAL"
+            current_ullage_gallons=3000, display_mode="OFFICIAL"
         ).data["data"]
         self.assertIsNone(result["profiles"]["OFFICIAL"])
         self.assertEqual(result["mode"], "MATHEMATICAL")
@@ -941,29 +949,30 @@ class DeliveryUllageTests(APITestCase):
         )
 
     def test_depth_boundaries_and_fill_warning(self):
-        for ullage, depth in ((0, 100), (10000, 0)):
+        for ullage, depth in ((0, 87.5), (9000, 0)):
             with self.subTest(ullage=ullage):
                 result = self.calculate(
                     current_ullage_gallons=ullage, delivery_gallons=0
                 ).data["data"]
-                self.assertEqual(result["initial_gallons"], 10000 - ullage)
+                self.assertEqual(result["initial_gallons"], 9000 - ullage)
                 self.assertEqual(result["initial_inches"], depth)
 
-        for delivery, warns in ((3000, False), (3000.5, True), (4500, True)):
+        for delivery, warns in ((4000, False), (4000.5, True), (5500, True)):
             with self.subTest(delivery=delivery):
                 result = self.calculate(
                     current_ullage_gallons=4000, delivery_gallons=delivery
                 ).data["data"]
                 self.assertEqual(result["no_fit_warning"], warns)
-                self.assertEqual(result["final_gallons"], int(6000 + delivery))
-                if delivery == 4500:
+                self.assertEqual(result["active_profile"]["fillable_to_90"], 4000)
+                self.assertEqual(result["final_gallons"], int(5000 + delivery))
+                if delivery == 5500:
                     self.assertIsNone(result["final_inches"])
                     self.assertIsNone(
                         result["active_profile"]["estimated_ending_inches"]
                     )
 
         self.tank_type.charts.filter(gallons__gt=5000).delete()
-        response = self.calculate(current_ullage_gallons=4000)
+        response = self.calculate(current_ullage_gallons=3999)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["error"]["code"], "ullage_depth_unavailable")
 

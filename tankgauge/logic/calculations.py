@@ -21,6 +21,13 @@ MODE_OFFICIAL = "OFFICIAL"
 MODE_MATHEMATICAL = "MATHEMATICAL"
 MODE_UNAVAILABLE = "UNAVAILABLE"
 
+FILL_LIMIT_FRACTION = 0.9
+
+
+def gravitate_fill_point(full_capacity):
+    # Verified capacities have up to three decimal places.
+    return round(full_capacity * FILL_LIMIT_FRACTION, 4)
+
 
 def _generated_chart_fallback_enabled():
     return getattr(settings, "TANKGAUGE_ENABLE_GENERATED_CHART_FALLBACK", False)
@@ -68,11 +75,6 @@ def perform_tank_calc(
     """
     mode_resolver = ModeResolver()
     requested_mode = mode_resolver.parse_display_mode(display_mode)
-    ullage_starting_gallons = (
-        ullage_full_capacity - current_ullage_gallons
-        if current_ullage_gallons is not None
-        else None
-    )
 
     if tank_mapping:
         tank_type = tank_mapping.tank_type
@@ -114,7 +116,7 @@ def perform_tank_calc(
             virtual_meta=virtual_meta,
             mode=candidate_mode,
             mode_resolver=mode_resolver,
-            ullage_starting_gallons=ullage_starting_gallons,
+            current_ullage_gallons=current_ullage_gallons,
             ullage_full_capacity=ullage_full_capacity,
         )
         if profile:
@@ -286,7 +288,7 @@ def _calculate_profile_for_mode(
     virtual_meta,
     mode,
     mode_resolver,
-    ullage_starting_gallons,
+    current_ullage_gallons,
     ullage_full_capacity,
 ):
     if tank_mapping:
@@ -305,9 +307,10 @@ def _calculate_profile_for_mode(
     if resolved_mode != mode or not source_meta:
         return None
 
-    from_ullage = ullage_starting_gallons is not None
+    from_ullage = current_ullage_gallons is not None
     if from_ullage:
-        initial_gallons = ullage_starting_gallons
+        gravitate_limit = gravitate_fill_point(ullage_full_capacity)
+        initial_gallons = gravitate_limit - current_ullage_gallons
         initial_inches = get_depth_from_volume(
             tank_mapping, initial_gallons, mode, source_meta, require_in_range=True
         )
@@ -344,13 +347,18 @@ def _calculate_profile_for_mode(
     elif "capacity" in source_meta and source_meta["capacity"] is not None:
         capacity = int(source_meta["capacity"])
 
-    ninety_percent_limit = capacity * 0.9
-    gallons_to_ninety = max(0, ninety_percent_limit - initial_gallons)
     capacity_payload = limits.to_dict()
     if from_ullage:
+        ninety_percent_limit = gravitate_limit
+        gallons_to_ninety = current_ullage_gallons
+        no_fit_warning = delivery_gallons > current_ullage_gallons
         capacity_payload.update(
             capacity_gallons=capacity, ninety_percent_gallons=ninety_percent_limit
         )
+    else:
+        ninety_percent_limit = capacity * FILL_LIMIT_FRACTION
+        gallons_to_ninety = max(0, ninety_percent_limit - initial_gallons)
+        no_fit_warning = final_gallons > ninety_percent_limit
 
     if limits.max_depth_inches is not None:
         max_depth = float(limits.max_depth_inches)
@@ -361,7 +369,6 @@ def _calculate_profile_for_mode(
     else:
         max_depth = 0.0
 
-    no_fit_warning = final_gallons > ninety_percent_limit
     estimated_ending_gallons = int(final_gallons)
     estimated_ending_inches = final_inches
 

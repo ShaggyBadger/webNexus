@@ -4,7 +4,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
-from ...logic.calculations import perform_tank_calc
+from ...logic.calculations import gravitate_fill_point, perform_tank_calc
 from ...logic.capacity_resolution import CapacityResolutionService
 from ...logic.tank_lookup import get_store_and_preset_status, get_tank_mapping
 from ...models import StoreTankMapping
@@ -136,12 +136,16 @@ class CalculateTankAPIView(APIView):
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
             full_capacity = ullage_capacity["gallons"]
-            if ullage > full_capacity:
+            ninety_percent_capacity = gravitate_fill_point(full_capacity)
+            if ullage > ninety_percent_capacity:
                 return drf_error_response(
                     request=request,
                     code="ullage_above_capacity",
-                    message="Current ullage cannot exceed the tank's full capacity.",
-                    details={"full_capacity_gallons": full_capacity},
+                    message="Gravitate ullage cannot exceed 90% of the tank's full capacity.",
+                    details={
+                        "full_capacity_gallons": full_capacity,
+                        "ninety_percent_capacity_gallons": ninety_percent_capacity,
+                    },
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
 
