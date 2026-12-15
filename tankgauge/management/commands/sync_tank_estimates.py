@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand
-from django.db.models import F
 
 from atg.models import VeederReading
+from atg.services.observations import accepted_readings, select_observations
 from tankgauge.logic.estimation_service import EstimationService
 from tankgauge.logic.capacity_resolution import CapacityResolutionService
 from tankgauge.logic.utils import canonicalize_fuel
@@ -123,35 +123,14 @@ class Command(BaseCommand):
                 if is_mapped:
                     continue
 
-                readings = VeederReading.objects.filter(
-                    batch__store_id=store_id,
-                    tank_index=tank_index,
-                    fuel_type__name__iexact=fuel_key,
-                    acceptance_status="ACCEPTED",
-                ).select_related("batch")
-
-                if not readings.exists():
-                    continue
-
-                latest = readings.order_by(
-                    F("batch__ticket_timestamp").desc(nulls_last=True),
-                    F("batch__uploaded_at").desc(nulls_last=True),
-                    F("created_at").desc(nulls_last=True),
-                    F("id").desc(nulls_last=True),
-                ).first()
-                if latest.volume is None or latest.ullage is None:
-                    virtual_failed += 1
-                    continue
-                resolution = capacity_resolver.resolve_virtual(
-                    total_capacity_gallons=latest.volume + latest.ullage,
-                    evidence_ids=(str(latest.id),),
-                    basis_percent_exact=latest.ullage_endpoint_percent_exact,
-                )
+                selected = select_observations(accepted_readings(store_id, tank_index, fuel_key))
+                latest = selected.latest
+                resolution = capacity_resolver.resolve_observations(selected)
                 if not resolution.usable:
                     virtual_failed += 1
                     continue
                 total_capacity = float(resolution.physical_capacity_gallons)
-                observations = [(float(r.height), float(r.volume)) for r in readings]
+                observations = [(float(r.height), float(r.volume)) for r in selected.readings]
 
                 estimation = service.run_virtual_estimation(
                     latest.batch.store,
@@ -160,6 +139,7 @@ class Command(BaseCommand):
                     total_capacity,
                     observations,
                     latest_uploaded_at=latest.batch.uploaded_at,
+                    reading_ids=tuple(row.pk for row in selected.readings),
                 )
 
                 if estimation:

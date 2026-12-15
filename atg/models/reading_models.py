@@ -1,4 +1,5 @@
 from django.db import models
+from django.conf import settings
 from atg.utils.storage import generate_ulid
 
 
@@ -120,3 +121,17 @@ class VeederReading(models.Model):
 
     def __str__(self):
         return f"{self.batch_id} | Tank {self.tank_index} ({self.fuel_type.name})"
+
+
+class VeederReadingReview(models.Model):
+    """Append-only record of a reading's inclusion in operational evidence."""
+
+    reading = models.ForeignKey(VeederReading, on_delete=models.PROTECT, related_name="reviews")
+    previous_status = models.CharField(max_length=20)
+    new_status = models.CharField(max_length=20)
+    reason = models.TextField()
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-id",)

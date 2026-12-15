@@ -1,0 +1,41 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h2>{{ mapping.store }} · Tank {{ mapping.tank_index|default_if_none:"Unknown" }} · {{ mapping.fuel_type }}</h2>
+<dl>
+  <dt>Current full capacity</dt><dd>{{ mapping.physical_capacity_gallons|default_if_none:"Not set" }}{% if mapping.capacity_verified %} gal (verified){% endif %}</dd>
+  <dt>Current profile endpoint</dt><dd>{{ mapping.ullage_endpoint_percent_exact|default_if_none:"Not set" }}{% if mapping.ullage_endpoint_percent_exact %}%{% endif %}</dd>
+  {% if evidence.reading %}
+  <dt>Reading ID / Batch ID</dt><dd>{{ evidence.reading.pk }} / {{ evidence.reading.batch_id }}</dd>
+  <dt>Ticket time / Upload time</dt><dd>{{ evidence.reading.batch.ticket_timestamp|default_if_none:"Not recorded" }} / {{ evidence.reading.batch.uploaded_at }}</dd>
+  <dt>VOL / ULLAGE</dt><dd>{{ evidence.reading.volume }} / {{ evidence.reading.ullage }} gal</dd>
+  <dt>Recorded basis</dt><dd>{{ evidence.reading.ullage_endpoint_percent_exact|default_if_none:"Not recorded" }} · {{ evidence.reading.get_basis_status_display }}</dd>
+  <dt>Endpoint (VOL + ULLAGE)</dt><dd>{{ evidence.endpoint }} gal</dd>
+  {% endif %}
+</dl>
+{% if evidence.issue and not preview %}<p><strong>Needs review.</strong> {{ evidence.issue }}</p>{% endif %}
+{% if preview %}
+  <h3>Proposed profile</h3>
+  <dl>
+    <dt>Full physical capacity at 100%</dt><dd>{{ preview.capacity }} gal</dd>
+    <dt>Ticket ullage endpoint</dt><dd>{{ preview.basis }}%</dd>
+    <dt>Delivery's 90% fill point</dt><dd>{{ safe_fill|floatformat:3 }} gal</dd>
+    <dt>Capacity evidence</dt><dd>{{ preview.source }}</dd>
+  </dl>
+  <form method="post">
+    {% csrf_token %}
+    {{ confirmation.as_p }}
+    <button class="button default" type="submit" name="apply" value="1">Verify and save profile</button>
+  </form>
+{% elif confirmation.errors %}
+  {{ confirmation.non_field_errors }}
+{% endif %}
+<h3>{% if preview %}Review different evidence{% else %}Confirm the source evidence{% endif %}</h3>
+<p>Use the ticket's endpoint percentage only after matching its store, tank, and observation to the reading above.</p>
+<form method="post">
+  {% csrf_token %}
+  {{ evidence_form.as_p }}
+  <button class="button" type="submit">Preview full capacity</button>
+  <a href="{{ change_url }}">Back to mapping</a>
+</form>
+{% endblock %}

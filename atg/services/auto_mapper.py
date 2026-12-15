@@ -4,6 +4,7 @@ from typing import Optional
 from django.db import transaction
 
 from atg.models import VeederReading
+from atg.services.observations import accepted_readings, select_observations
 from tankgauge.logic.estimation_service import EstimationService
 from tankgauge.logic.capacity_resolution import CapacityResolutionService
 from tankgauge.logic.utils import canonicalize_fuel
@@ -103,14 +104,8 @@ class AutoMapperService:
             tank_index,
         )
 
-        readings = VeederReading.objects.filter(
-            batch__store=store,
-            tank_index=tank_index,
-            fuel_type__name__iexact=fuel_key,
-            acceptance_status="ACCEPTED",
-        ).select_related("batch")
-
-        reading_count = readings.count()
+        selected = select_observations(accepted_readings(store.pk, tank_index, fuel_key))
+        reading_count = len(selected.readings)
         if reading_count < MIN_AUTO_MAP_READINGS:
             logger.warning(
                 "AUTO_MAPPER: Insufficient readings for Store %s Tank %s (have %s, need %s).",
@@ -121,21 +116,9 @@ class AutoMapperService:
             )
             return False
 
-        observations = [(float(r.height), float(r.volume)) for r in readings]
-        latest = readings.order_by("-batch__uploaded_at").first()
-        if latest is None or latest.volume is None or latest.ullage is None:
-            logger.warning(
-                "AUTO_MAPPER: Missing latest volume/ullage for Store %s Tank %s.",
-                store.store_num,
-                tank_index,
-            )
-            return False
-
-        resolution = CapacityResolutionService().resolve_virtual(
-            total_capacity_gallons=latest.volume + latest.ullage,
-            evidence_ids=(str(latest.id),),
-            basis_percent_exact=latest.ullage_endpoint_percent_exact,
-        )
+        observations = [(float(r.height), float(r.volume)) for r in selected.readings]
+        latest = selected.latest
+        resolution = CapacityResolutionService().resolve_observations(selected)
         if not resolution.usable:
             logger.warning(
                 "AUTO_MAPPER: Non-positive capacity derived for Store %s Tank %s.",
@@ -153,6 +136,7 @@ class AutoMapperService:
             total_capacity,
             observations,
             latest.batch.uploaded_at,
+            reading_ids=tuple(row.pk for row in selected.readings),
         )
 
         if not estimation:
@@ -231,28 +215,12 @@ class AutoMapperService:
         if mapping:
             service.run_estimation_for_tank(mapping)
         else:
-            readings = VeederReading.objects.filter(
-                batch__store=store,
-                tank_index=tank_index,
-                fuel_type__name__iexact=fuel_key,
-                acceptance_status="ACCEPTED",
-            ).select_related("batch")
-            if readings.exists():
-                latest = readings.order_by("-batch__uploaded_at").first()
-                resolution = CapacityResolutionService().resolve_virtual(
-                    total_capacity_gallons=latest.volume + latest.ullage,
-                    evidence_ids=(str(latest.id),),
-                    basis_percent_exact=latest.ullage_endpoint_percent_exact,
-                )
-                if not resolution.usable:
-                    return
-                total_capacity = float(resolution.physical_capacity_gallons)
-                observations = [(float(r.height), float(r.volume)) for r in readings]
+            selected = select_observations(accepted_readings(store.pk, tank_index, fuel_key))
+            resolution = CapacityResolutionService().resolve_observations(selected)
+            if resolution.usable:
                 service.run_virtual_estimation(
-                    store,
-                    fuel_key,
-                    tank_index,
-                    total_capacity,
-                    observations,
-                    latest.batch.uploaded_at,
+                    store, fuel_key, tank_index, float(resolution.physical_capacity_gallons),
+                    [(float(r.height), float(r.volume)) for r in selected.readings],
+                    selected.latest.batch.uploaded_at,
+                    reading_ids=tuple(row.pk for row in selected.readings),
                 )

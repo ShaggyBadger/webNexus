@@ -4,6 +4,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from tankgauge.logic.veeder_source_policy import VeederSourcePolicy
+from .evidence_refresh import invalidate_tank_evidence, lock_stores
+from .observations import accepted_readings, select_observations
 
 from ..models import VeederReading, VeederReadingBatch
 from .auto_mapper import AutoMapperService
@@ -31,6 +33,7 @@ def save_reading_batch(
         raise ValueError("Invalid readings data: " + " | ".join(errors))
 
     with transaction.atomic():
+        lock_stores([store.pk])
         store_was_veeder_active = VeederSourcePolicy.store_has_readings(store)
         batch = VeederReadingBatch.objects.create(
             store=store,
@@ -61,6 +64,13 @@ def save_reading_batch(
                 for reading in readings
             ]
         )
+
+        if batch.ticket_timestamp is not None:
+            for reading in readings:
+                tank = (store.pk, reading["tank_index"], reading["fuel_type"].name)
+                same_observation = accepted_readings(*tank).filter(batch__ticket_timestamp=batch.ticket_timestamp)
+                if select_observations(same_observation).latest_conflicts:
+                    invalidate_tank_evidence(*tank)
 
         if not store_was_veeder_active:
             logger.info(

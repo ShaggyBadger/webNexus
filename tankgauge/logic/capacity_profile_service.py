@@ -5,8 +5,12 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.core.validators import DecimalValidator
 from django.utils import timezone
 
+from atg.services.evidence_refresh import invalidate_tank_evidence, lock_stores, schedule_tank_refresh
+from tankgauge.logic.capacity_resolution import valid_basis
 from tankgauge.models import StoreTankMapping, TankCapacityProfileHistory
 
 
@@ -31,22 +35,26 @@ class CapacityProfileService:
         profile_version: int,
         reason: str,
         user,
+        source_evidence_ids=(),
+        capacity_source="MANUAL_VERIFIED",
     ) -> StoreTankMapping:
         """Verify one mapping profile and append its audit history."""
 
         try:
             capacity = Decimal(str(physical_capacity_gallons))
             basis = Decimal(str(ullage_endpoint_percent_exact))
-        except (InvalidOperation, TypeError, ValueError):
+            DecimalValidator(12, 3)(capacity)
+            DecimalValidator(7, 4)(basis)
+        except (InvalidOperation, TypeError, ValueError, ValidationError):
             raise CapacityProfileError(
                 "invalid_capacity_profile",
                 "Capacity and ullage basis must be valid decimal values.",
             )
 
-        if capacity <= 0 or basis <= 0:
+        if capacity <= 0 or not valid_basis(basis):
             raise CapacityProfileError(
                 "invalid_capacity_profile",
-                "Capacity and ullage basis must be greater than zero.",
+                "Capacity must be positive and the endpoint basis must be above 0% and at most 100%.",
             )
         if not reason or len(reason.strip()) < 3:
             raise CapacityProfileError(
@@ -54,8 +62,10 @@ class CapacityProfileService:
                 "A verification reason is required.",
             )
 
+        store_id = StoreTankMapping.objects.values_list("store_id", flat=True).get(pk=mapping_id)
+        lock_stores([store_id])
         mapping = StoreTankMapping.objects.select_for_update().get(pk=mapping_id)
-        if mapping.profile_version != profile_version:
+        if mapping.profile_version != profile_version or mapping.store_id != store_id:
             raise CapacityProfileError(
                 "stale_profile_version",
                 "The tank profile changed. Reload it before verifying.",
@@ -70,12 +80,15 @@ class CapacityProfileService:
         mapping.physical_capacity_gallons = capacity
         mapping.ullage_endpoint_percent_exact = basis
         mapping.capacity_verified = True
-        mapping.capacity_source = "MANUAL_VERIFIED"
+        mapping.capacity_source = capacity_source
         mapping.profile_status = "READY"
         mapping.profile_version += 1
         mapping.capacity_verified_at = timezone.now()
         mapping.capacity_verified_by = user
         mapping.capacity_notes = reason.strip()
+        tank = (mapping.store_id, mapping.tank_index, mapping.fuel_type.strip().lower())
+        invalidate_tank_evidence(*tank)
+        schedule_tank_refresh(*tank)
         mapping.save(
             update_fields=[
                 "physical_capacity_gallons",
@@ -103,5 +116,6 @@ class CapacityProfileService:
             new_basis_percent=basis,
             reason=reason.strip(),
             changed_by=user,
+            source_evidence_ids=list(source_evidence_ids),
         )
         return mapping

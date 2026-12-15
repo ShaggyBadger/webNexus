@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import models as db_models
 
 from atg.models import VeederReading
+from atg.services.observations import select_observations
 from tankgauge.logic.capacity_resolution import CapacityResolutionService
 from tankgauge.logic.curve_generator import generate_inch_gallon_curve
 from tankgauge.logic.geometry import GeometryEngine
@@ -277,51 +278,30 @@ class Command(BaseCommand):
             .select_related("batch", "fuel_type")
             .order_by("batch__uploaded_at", "id")
         )
-        readings_by_key = {}
+        reading_groups = {}
         for reading in readings:
-            if (
-                reading.volume is None
-                or reading.ullage is None
-                or reading.height is None
-            ):
-                continue
-            try:
-                total_capacity = float(reading.volume + reading.ullage)
-                height = float(reading.height)
-                volume = float(reading.volume)
-            except (TypeError, ValueError):
-                continue
-            if total_capacity <= 0:
-                continue
             key = (
                 reading.batch.store_id,
                 reading.tank_index,
                 canonicalize_fuel(reading.fuel_type.name),
             )
-            readings_by_key.setdefault(key, []).append(
-                (reading, total_capacity, height, volume)
-            )
+            reading_groups.setdefault(key, []).append(reading.pk)
 
         geometry_engine = GeometryEngine()
         capacity_resolver = CapacityResolutionService()
-        for reading_key, reading_group in readings_by_key.items():
+        for reading_key, reading_ids in reading_groups.items():
             store_id, tank_index, fuel_type = reading_key
             candidate_key = (store_id, tank_index)
             if candidate_key in candidates:
                 continue
 
-            latest_reading, total_capacity, _, _ = reading_group[-1]
-            if latest_reading.volume is None or latest_reading.ullage is None:
-                continue
-            resolution = capacity_resolver.resolve_virtual(
-                total_capacity_gallons=latest_reading.volume + latest_reading.ullage,
-                evidence_ids=(str(latest_reading.id),),
-                basis_percent_exact=latest_reading.ullage_endpoint_percent_exact,
-            )
+            selected = select_observations(readings.filter(pk__in=reading_ids))
+            latest_reading = selected.latest
+            resolution = capacity_resolver.resolve_observations(selected)
             if not resolution.usable:
                 continue
             total_capacity = float(resolution.physical_capacity_gallons)
-            observations = [(height, volume) for _, _, height, volume in reading_group]
+            observations = [(float(row.height), float(row.volume)) for row in selected.readings]
             result = geometry_engine.calculate_best_fit(total_capacity, observations)
             if result.get("status") != "SUCCESS":
                 continue
@@ -364,7 +344,7 @@ class Command(BaseCommand):
                     "store_num": latest_reading.batch.store.store_num,
                     "tank_index": tank_index,
                     "fuel_type": fuel_type,
-                    "reading_count": len(reading_group),
+                    "reading_count": len(selected.readings),
                     "latest_reading_id": latest_reading.id,
                     "reason": "no_active_estimation",
                     "capacity_status": resolution.status,

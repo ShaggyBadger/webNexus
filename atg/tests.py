@@ -6,6 +6,7 @@ from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -48,6 +49,103 @@ class VeederStaffPageAccessTests(TestCase):
         for url in self.urls:
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_reading_admin_searches_by_store_number_and_batch_id(self):
+        admin_user = User.objects.create_superuser(username="veeder-admin")
+        self.client.force_login(admin_user)
+        url = reverse("admin:atg_veederreading_changelist")
+        reading = self.batch.readings.get()
+
+        for query in (str(self.store.store_num), self.batch.pk):
+            with self.subTest(query=query):
+                response = self.client.get(url, {"q": query})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(list(response.context["cl"].result_list), [reading])
+
+
+class VeederAdminCorrectionTests(TestCase):
+    def test_reject_mistaken_reading_then_verify_the_90_percent_endpoint(self):
+        admin_user = User.objects.create_superuser(username="capacity-reviewer")
+        self.client.force_login(admin_user)
+        store = Store.objects.create(store_num=102, store_name="Capacity Review Fixture")
+        fuel = FuelType.objects.create(name="Diesel")
+        tank_type = TankType.objects.create(name="AUTO_REVIEW_FIXTURE")
+        mapping = StoreTankMapping.objects.create(
+            store=store, tank_index=1, fuel_type="diesel", tank_type=tank_type,
+            physical_capacity_gallons=9000, capacity_verified=True,
+            capacity_source="MANUAL_VERIFIED", ullage_endpoint_percent_exact=100,
+        )
+        original_estimate = TankEstimation.objects.create(
+            tank_mapping=mapping, radius=48, length=400, algorithm_version="fixture",
+            confidence=0.9, sample_count=2,
+        )
+        observed_at = timezone.now()
+        correct_batch = VeederReadingBatch.objects.create(
+            store=store, ticket_timestamp=observed_at,
+        )
+        wrong_batch = VeederReadingBatch.objects.create(
+            store=store, ticket_timestamp=observed_at,
+        )
+        correct = VeederReading.objects.create(
+            batch=correct_batch, fuel_type=fuel, tank_index=1, height=48,
+            volume=5000, ullage=4000,
+        )
+        wrong = VeederReading.objects.create(
+            batch=wrong_batch, fuel_type=fuel, tank_index=1, height=48,
+            volume=5000, ullage=5000,
+        )
+        other_tank = VeederReading.objects.create(
+            batch=wrong_batch, fuel_type=fuel, tank_index=2, height=48,
+            volume=5000, ullage=4000,
+        )
+
+        readings_url = reverse("admin:atg_veederreading_changelist")
+        selection = {"action": "reject_selected_readings", "_selected_action": [wrong.pk]}
+        preview = self.client.post(readings_url, selection)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.context["readings"], [wrong])
+        reason = "The ticket shows 4000 gallons of ullage."
+        response = self.client.post(readings_url, {
+            **selection, "preview": preview.context["form"]["preview"].value(),
+            "reason": reason, "confirm": "on",
+        })
+        self.assertEqual(response.status_code, 302)
+        wrong.refresh_from_db()
+        other_tank.refresh_from_db()
+        original_estimate.refresh_from_db()
+        self.assertEqual(wrong.acceptance_status, "REJECTED")
+        self.assertEqual(other_tank.acceptance_status, "ACCEPTED")
+        self.assertEqual(wrong.batch, wrong_batch)
+        self.assertEqual(wrong.ullage, Decimal("5000"))
+        self.assertTrue(wrong.reviews.filter(changed_by=admin_user, reason=reason).exists())
+        self.assertFalse(original_estimate.is_active)
+
+        capacity_url = reverse("admin:tankgauge_storetankmapping_capacity_review", args=[mapping.pk])
+        preview = self.client.post(capacity_url, {"basis": "90", "confirm_basis": "on"})
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(Decimal(preview.context["preview"]["capacity"]), Decimal("10000"))
+        self.assertEqual(preview.context["safe_fill"], Decimal("9000"))
+        response = self.client.post(capacity_url, {
+            "apply": "1", "preview": preview.context["confirmation"]["preview"].value(),
+            "reason": "Original ticket confirms its 90 percent endpoint.",
+            "confirm": "on",
+        })
+        self.assertEqual(response.status_code, 302)
+        mapping.refresh_from_db()
+        self.assertEqual(mapping.physical_capacity_gallons, Decimal("10000"))
+        self.assertEqual(mapping.ullage_endpoint_percent_exact, Decimal("90"))
+        self.assertEqual(mapping.capacity_history.get().source_evidence_ids, [correct.pk])
+
+        selection["action"] = "restore_selected_readings"
+        preview = self.client.post(readings_url, selection)
+        response = self.client.post(readings_url, {
+            **selection, "preview": preview.context["form"]["preview"].value(),
+            "reason": "Restore this observation for the audit test.", "confirm": "on",
+        })
+        self.assertEqual(response.status_code, 302)
+        wrong.refresh_from_db()
+        self.assertEqual(wrong.acceptance_status, "ACCEPTED")
+        self.assertEqual(wrong.reviews.count(), 2)
 
 
 class VeederAPITestCase(APITestCase):

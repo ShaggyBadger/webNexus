@@ -1,8 +1,7 @@
 import json
-from statistics import median
 from uuid import uuid4
 
-from django.db.models import Avg, Count, ExpressionWrapper, F, FloatField, Q
+from django.db.models import Count, Q
 from rest_framework.parsers import JSONParser
 from rest_framework.views import APIView
 from rest_framework import viewsets, permissions, status, serializers
@@ -27,7 +26,8 @@ from ..serializers import (
     VeederReadingSerializer,
     StoreSerializer,
 )
-from ..services import save_reading_batch
+from ..services.reading_batches import save_reading_batch
+from ..services.observations import accepted_readings, select_observations
 from ..services.reading_preflight import ReadingPreflightService
 
 
@@ -186,41 +186,26 @@ class StoreTankProfileAPIView(APIView):
             if not fuel_key:
                 continue
 
-            readings_qs = VeederReading.objects.filter(
-                batch__store=store,
-                tank_index=mapping.tank_index,
-                fuel_type__name__iexact=fuel_key,
-                acceptance_status="ACCEPTED",
-            )
-            implied_caps = [
-                float(volume + ullage)
-                for volume, ullage in readings_qs.values_list("volume", "ullage")
-                if volume is not None and ullage is not None
-            ]
-            history_resolution = (
-                CapacityResolutionService().resolve_virtual(
-                    total_capacity_gallons=median(implied_caps)
-                )
-                if implied_caps
-                else None
-            )
-
+            selected = select_observations(accepted_readings(store.pk, mapping.tank_index, fuel_key))
             capacity_resolution = CapacityResolutionService().resolve_mapping(mapping)
             mapped_capacity = (
                 float(capacity_resolution.physical_capacity_gallons)
-                if mapping.physical_capacity_gallons is not None
+                if capacity_resolution.usable and (
+                    mapping.physical_capacity_gallons is not None
+                    or capacity_resolution.authority in {"VEEDER_EXPLICIT_SELECTED", "VEEDER_DERIVED_SELECTED"}
+                )
                 else None
             )
             history_capacity = (
-                float(history_resolution.physical_capacity_gallons)
-                if history_resolution and history_resolution.usable
+                float(capacity_resolution.physical_capacity_gallons)
+                if capacity_resolution.usable
                 else None
             )
             active_estimation = TankEstimation.objects.filter(
                 tank_mapping=mapping,
                 is_active=True,
             ).first()
-            estimation_capacity = self._capacity_from_estimation(active_estimation)
+            estimation_capacity = self._capacity_from_estimation(active_estimation) if capacity_resolution.usable else None
 
             baseline_capacity = (
                 mapped_capacity or estimation_capacity or history_capacity
@@ -231,8 +216,6 @@ class StoreTankProfileAPIView(APIView):
                 baseline_source = "veeder_estimation"
             elif history_capacity:
                 baseline_source = "veeder_history"
-            elif mapped_capacity:
-                baseline_source = "mapped_capacity"
             else:
                 baseline_source = None
             fuel_obj = fuel_lookup.get(fuel_key)
@@ -286,8 +269,8 @@ class StoreTankProfileAPIView(APIView):
                     "basis_display_percent": self._basis_display_percent(
                         capacity_resolution.ullage_endpoint_percent_exact
                     ),
-                    "readings_count": len(implied_caps),
-                    "locked_identity": len(implied_caps) > 0,
+                    "readings_count": len(selected.readings),
+                    "locked_identity": True,
                     "verification_status": (
                         "verified" if mapping.capacity_verified else "needs_review"
                     ),
@@ -306,15 +289,7 @@ class StoreTankProfileAPIView(APIView):
                     acceptance_status="ACCEPTED",
                 )
                 .values("fuel_type__name", "tank_index")
-                .annotate(
-                    reading_count=Count("id"),
-                    avg_capacity=Avg(
-                        ExpressionWrapper(
-                            F("volume") + F("ullage"),
-                            output_field=FloatField(),
-                        )
-                    ),
-                )
+                .annotate(reading_count=Count("id"))
                 .order_by("tank_index", "fuel_type__name")
             )
 
@@ -337,14 +312,12 @@ class StoreTankProfileAPIView(APIView):
             estimation_capacity = self._capacity_from_estimation(
                 active_virtual_estimation
             )
-            history_capacity = group["avg_capacity"]
-            capacity_resolution = CapacityResolutionService().resolve_virtual(
-                total_capacity_gallons=history_capacity,
-            )
-            if not capacity_resolution.usable:
-                continue
-            baseline_capacity = estimation_capacity or float(
-                capacity_resolution.physical_capacity_gallons
+            resolution_service = CapacityResolutionService()
+            selected = select_observations(accepted_readings(store.pk, tank_index, fuel_key))
+            capacity_resolution = resolution_service.resolve_observations(selected)
+            baseline_capacity = (
+                (estimation_capacity or float(capacity_resolution.physical_capacity_gallons))
+                if capacity_resolution.usable else None
             )
             known_tanks.append(
                 {
@@ -367,12 +340,12 @@ class StoreTankProfileAPIView(APIView):
                     "capacity_warning_codes": list(capacity_resolution.warning_codes),
                     "physical_capacity_gallons_exact": str(
                         capacity_resolution.physical_capacity_gallons
-                    ),
+                    ) if capacity_resolution.usable else None,
                     "capacity_source": capacity_resolution.authority,
-                    "ullage_endpoint_percent_exact": None,
+                    "ullage_endpoint_percent_exact": capacity_resolution.ullage_endpoint_percent_exact,
                     "basis_display_percent": None,
-                    "verification_warning": "Capacity is provisional historical evidence.",
-                    "readings_count": group["reading_count"],
+                    "verification_warning": "Capacity is provisional historical evidence." if capacity_resolution.usable else "Capacity needs review before use.",
+                    "readings_count": len(selected.readings),
                     "locked_identity": True,
                     "verification_status": "confirmed_from_history",
                     "source": "history_only",

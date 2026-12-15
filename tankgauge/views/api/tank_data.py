@@ -230,6 +230,7 @@ class TankChartDataAPIView(APIView):
             batch__store=mapping.store,
             tank_index=mapping.tank_index,
             fuel_type__name__iexact=mapping.fuel_type,
+            acceptance_status="ACCEPTED",
             height__isnull=False,
             volume__isnull=False,
         ).select_related("batch")
@@ -246,7 +247,7 @@ class TankChartDataAPIView(APIView):
             random_ids = random.sample(remaining_ids, k=min(5, len(remaining_ids)))
             random_readings_by_id = {
                 reading.id: reading
-                for reading in VeederReading.objects.filter(
+                for reading in readings.filter(
                     id__in=random_ids
                 ).select_related("batch")
             }
@@ -278,6 +279,7 @@ class TankChartDataAPIView(APIView):
             batch__store=mapping.store,
             tank_index=mapping.tank_index,
             fuel_type__name__iexact=mapping.fuel_type,
+            acceptance_status="ACCEPTED",
             height__isnull=False,
             volume__isnull=False,
         ).count()

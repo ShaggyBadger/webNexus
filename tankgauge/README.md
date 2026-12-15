@@ -58,6 +58,16 @@ include `input_mode: "gravitate_ullage"`
 and the capacity used. A projection outside the chart or model’s ending depth
 range still reports the projected gallons and any 90% warning.
 
+## Review a Veeder capacity in admin
+
+Open the tank's **Store Tank Mapping** and choose **Preview Veeder capacity**.
+Check the store, tank, fuel, and observation against the source ticket. Enter
+the confirmed ticket endpoint percentage to preview full physical capacity.
+For example, when gross volume plus ullage is 9,000 gallons at a confirmed
+90% endpoint, the proposed full capacity is 10,000 gallons. Confirm the
+preview and record the source of the correction. Saving versions the profile,
+records the evidence, and schedules a refresh of that tank's estimate.
+
 ## Focused Verification
 
 ```bash

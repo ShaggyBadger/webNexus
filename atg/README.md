@@ -15,6 +15,15 @@ observation with the entered observation time, submitter, and notes.
 - The batch saves all readings and consumes all tokens in one transaction.
   Tank mapping and estimation updates run after commit.
 
+## Correct an incorrect ticket entry
+
+In Django admin, find the batch under **ATG → Veeder Reading Batches** and
+choose **Inspect batch readings**. Select only the incorrect tank readings,
+choose **Review rejection of selected accepted readings**, then confirm and
+record the reason. Rejected readings stay in history and are excluded from
+tank estimates. The corresponding restore action reverses a rejection made
+through this workflow. Submit corrected values through the usual entry page.
+
 ## Data invariants
 
 - Volume records Gross gallons. Decimal volume, ullage, and height retain

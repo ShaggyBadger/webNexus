@@ -341,7 +341,7 @@ def _calculate_profile_for_mode(
     if from_ullage:
         capacity = ullage_full_capacity
     elif limits.capacity_gallons is not None:
-        capacity = int(limits.capacity_gallons)
+        capacity = limits.capacity_gallons
     elif tank_mapping and tank_mapping.tank_type:
         capacity = int(tank_mapping.tank_type.capacity or 0)
     elif "capacity" in source_meta and source_meta["capacity"] is not None:
@@ -356,7 +356,11 @@ def _calculate_profile_for_mode(
             capacity_gallons=capacity, ninety_percent_gallons=ninety_percent_limit
         )
     else:
-        ninety_percent_limit = capacity * FILL_LIMIT_FRACTION
+        ninety_percent_limit = (
+            limits.ninety_percent_gallons
+            if tank_mapping and tank_mapping.capacity_verified and limits.ninety_percent_gallons is not None
+            else capacity * FILL_LIMIT_FRACTION
+        )
         gallons_to_ninety = max(0, ninety_percent_limit - initial_gallons)
         no_fit_warning = final_gallons > ninety_percent_limit
 
@@ -388,7 +392,7 @@ def _calculate_profile_for_mode(
         "fillable_to_90": int(gallons_to_ninety),
         "estimated_ending_gallons": estimated_ending_gallons,
         "estimated_ending_inches": estimated_ending_inches,
-        "max_capacity": capacity if from_ullage else int(capacity),
+        "max_capacity": capacity,
         "max_depth": round(max_depth, 2),
         "ninety_limit": int(ninety_percent_limit),
         "no_fit_warning": no_fit_warning,
@@ -508,34 +512,19 @@ def determine_virtual_operating_mode(
     TACTICAL_INTEL: Reconstructs an estimation on-the-fly for unmapped tanks.
     Used when Veeder readings exist but no StoreTankMapping is defined.
     """
-    from atg.models import VeederReading
+    from atg.services.observations import accepted_readings, select_observations
     from tankgauge.models import VirtualTankEstimation
     from .utils import canonicalize_fuel
 
     # 1. Find Readings
-    readings = VeederReading.objects.filter(
-        batch__store_id=store_id,
-        tank_index=tank_index,
-        fuel_type__name__iexact=fuel_type,
-        acceptance_status="ACCEPTED",
-    )
-
-    if not readings.exists():
+    selected = select_observations(accepted_readings(store_id, tank_index, fuel_type))
+    latest = selected.latest
+    if latest is None:
         return MODE_UNAVAILABLE, {
             "message": "No Veeder readings found for this tank/fuel combination.",
         }
 
-    latest = readings.order_by("-batch__uploaded_at").first()
-    if latest.volume is None or latest.ullage is None:
-        return MODE_UNAVAILABLE, {
-            "message": "Latest accepted Veeder reading has no capacity values.",
-            "capacity_status": "UNRESOLVED",
-        }
-    capacity_resolution = CapacityResolutionService().resolve_virtual(
-        total_capacity_gallons=latest.volume + latest.ullage,
-        evidence_ids=(str(latest.id),),
-        basis_percent_exact=latest.ullage_endpoint_percent_exact,
-    )
+    capacity_resolution = CapacityResolutionService().resolve_observations(selected)
     if not capacity_resolution.usable:
         return MODE_UNAVAILABLE, {
             "message": "Veeder capacity could not be resolved.",
@@ -565,7 +554,7 @@ def determine_virtual_operating_mode(
             return mathematical_result
 
     # 3. Resolve/recompute persisted estimate from current evidence
-    observations = [(float(r.height), float(r.volume)) for r in readings]
+    observations = [(float(r.height), float(r.volume)) for r in selected.readings]
     count = len(observations)
     spread = max(o[0] for o in observations) - min(o[0] for o in observations)
 
@@ -590,6 +579,7 @@ def determine_virtual_operating_mode(
         total_capacity,
         observations,
         latest_uploaded_at=latest.batch.uploaded_at,
+        reading_ids=tuple(row.pk for row in selected.readings),
     )
 
     if estimation:

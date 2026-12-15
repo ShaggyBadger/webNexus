@@ -1,0 +1,25 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<p>These readings will be marked {{ next_status|lower }}. Their original values and batches stay in history. Derived estimates for the listed tanks will be refreshed.</p>
+<table>
+  <thead><tr><th>Store</th><th>Tank</th><th>Fuel</th><th>Batch</th><th>Ticket time</th><th>Upload time</th><th>Reading ID</th><th>VOL (gal)</th><th>ULLAGE (gal)</th><th>Status</th></tr></thead>
+  <tbody>
+    {% for reading in readings %}
+    <tr>
+      <td>{{ reading.batch.store|default_if_none:"Unknown" }}</td><td>{{ reading.tank_index }}</td><td>{{ reading.fuel_type }}</td>
+      <td>{{ reading.batch_id }}</td><td>{{ reading.batch.ticket_timestamp|default_if_none:"Not recorded" }}</td><td>{{ reading.batch.uploaded_at }}</td>
+      <td>{{ reading.pk }}</td><td>{{ reading.volume }}</td><td>{{ reading.ullage }}</td><td>{{ reading.get_acceptance_status_display }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  {% for reading in readings %}<input type="hidden" name="_selected_action" value="{{ reading.pk }}">{% endfor %}
+  <input type="hidden" name="action" value="{{ action_name }}">
+  <button type="submit" class="button default">Confirm reading status change</button>
+  <a href="{{ cancel_url }}">Cancel</a>
+</form>
+{% endblock %}

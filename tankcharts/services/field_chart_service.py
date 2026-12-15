@@ -366,6 +366,7 @@ class TankFieldChartService:
         readings = VeederReading.objects.filter(
             batch__store=mapping.store,
             tank_index=mapping.tank_index,
+            acceptance_status="ACCEPTED",
             height__isnull=False,
             volume__isnull=False,
         )

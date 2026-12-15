@@ -3,10 +3,12 @@ from django.core.management import call_command
 from django.utils import timezone
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import render
-from django.urls import path
+from django.urls import path, reverse
+from django.utils.html import format_html
 from io import StringIO
 from ..models import Store, StoreTankMapping, TankCapacityProfileHistory
 from tankgauge.logic.utils import canonicalize_fuel
+from .capacity_review import CapacityReviewAdminMixin
 
 
 @admin.register(Store)
@@ -16,7 +18,7 @@ class StoreAdmin(admin.ModelAdmin):
 
 
 @admin.register(StoreTankMapping)
-class StoreTankMappingAdmin(admin.ModelAdmin):
+class StoreTankMappingAdmin(CapacityReviewAdminMixin, admin.ModelAdmin):
     change_list_template = "admin/tankgauge/storetankmapping/change_list.html"
     list_display = (
         "store",
@@ -33,12 +35,26 @@ class StoreTankMappingAdmin(admin.ModelAdmin):
     search_fields = ("store__store_num", "store__store_name", "tank_index")
     autocomplete_fields = ("tank_type",)
     readonly_fields = (
+        "capacity_review_link",
+        "physical_capacity_gallons",
+        "ullage_endpoint_percent_exact",
+        "capacity_verified",
+        "capacity_source",
+        "profile_status",
+        "capacity_notes",
         "canonical_fuel_type",
         "profile_version",
         "capacity_updated_at",
         "capacity_verified_at",
         "capacity_verified_by",
     )
+
+    @admin.display(description="Veeder capacity review")
+    def capacity_review_link(self, obj):
+        if not obj or not obj.pk:
+            return "Save the mapping first to review its capacity."
+        url = reverse(f"{self.admin_site.name}:tankgauge_storetankmapping_capacity_review", args=[obj.pk])
+        return format_html('<a class="button" href="{}">Preview Veeder capacity</a>', url)
 
     def save_model(self, request, obj, form, change):
         previous = None
@@ -101,6 +117,11 @@ class StoreTankMappingAdmin(admin.ModelAdmin):
         urls = super().get_urls()
         return [
             path(
+                "<path:object_id>/capacity-review/",
+                self.admin_site.admin_view(self.capacity_review_view),
+                name="tankgauge_storetankmapping_capacity_review",
+            ),
+            path(
                 "backfill-capacity/",
                 self.admin_site.admin_view(self.backfill_capacity_view),
                 name="tankgauge_storetankmapping_backfill_capacity",
@@ -153,6 +174,12 @@ class TankCapacityProfileHistoryInline(admin.TabularInline):
         "source_evidence_ids",
         "created_at",
     )
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 StoreTankMappingAdmin.inlines = [TankCapacityProfileHistoryInline]

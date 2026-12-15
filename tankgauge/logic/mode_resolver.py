@@ -1,4 +1,5 @@
 import math
+from decimal import Decimal
 from typing import Optional
 
 from django.conf import settings
@@ -20,6 +21,12 @@ _CONFIDENCE_SCORE = {
     ConfidenceLevel.MEDIUM: 2,
     ConfidenceLevel.HIGH: 3,
 }
+
+
+def _safe_fill(verified_capacity, capacity_gallons):
+    if verified_capacity is not None:
+        return float(verified_capacity * Decimal("0.9"))
+    return int(capacity_gallons * 0.9) if capacity_gallons is not None else None
 
 
 class ModeResolver:
@@ -118,6 +125,11 @@ class ModeResolver:
         source_meta: Optional[dict],
     ) -> TankLimits:
         warnings: list[str] = []
+        verified_capacity = (
+            mapping.physical_capacity_gallons
+            if mapping and mapping.capacity_verified and mapping.physical_capacity_gallons
+            else None
+        )
 
         if mode == CalculationMode.OFFICIAL:
             capacity_gallons = (
@@ -161,9 +173,9 @@ class ModeResolver:
             ):
                 max_depth_inches = float(source_meta["max_depth_inches"])
 
-            ninety_percent = (
-                int(capacity_gallons * 0.9) if capacity_gallons is not None else None
-            )
+            if verified_capacity is not None:
+                capacity_gallons = float(verified_capacity)
+            ninety_percent = _safe_fill(verified_capacity, capacity_gallons)
 
             if capacity_gallons is None or max_depth_inches is None:
                 warnings.append(OFFICIAL_UNAVAILABLE_REASON)
@@ -190,9 +202,9 @@ class ModeResolver:
             max_depth_inches = None
             warnings.append(MATHEMATICAL_UNAVAILABLE_REASON)
 
-        ninety_percent = (
-            int(capacity_gallons * 0.9) if capacity_gallons is not None else None
-        )
+        if verified_capacity is not None:
+            capacity_gallons = float(verified_capacity)
+        ninety_percent = _safe_fill(verified_capacity, capacity_gallons)
         confidence = self.confidence_level_from_numeric(
             source_meta.get("confidence") if source_meta else None
         )

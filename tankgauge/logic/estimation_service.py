@@ -14,11 +14,20 @@ from tankgauge.models import (
     TankChart,
 )
 from atg.models import VeederReading
+from atg.services.evidence_refresh import lock_stores
+from atg.services.observations import accepted_readings, evidence_values, select_observations
 from .geometry import GeometryEngine
 from .utils import canonicalize_fuel
 from .capacity_resolution import CapacityResolutionService
 
 logger = logging.getLogger("tankgauge")
+
+
+def evidence_snapshot(readings):
+    return sorted(
+        (row.pk, row.batch.ticket_timestamp, row.batch.uploaded_at, evidence_values(row))
+        for row in readings if row.acceptance_status == "ACCEPTED"
+    )
 
 # CONFIDENCE GATES (Thresholds for Mathematical Mode)
 MIN_READINGS = 1
@@ -78,15 +87,15 @@ class EstimationService:
 
         observation_cutoff = timezone.now()
         all_readings = list(readings)
+        selected = select_observations(readings.filter(acceptance_status="ACCEPTED"))
         eligible = [
             reading
-            for reading in all_readings
-            if reading.acceptance_status == "ACCEPTED"
-            and reading.volume is not None
+            for reading in selected.readings
+            if reading.volume is not None
             and reading.height is not None
             and reading.volume >= 0
             and reading.height >= 0
-            and reading.created_at <= observation_cutoff
+            and (reading.created_at is None or reading.created_at <= observation_cutoff)
         ]
         excluded = [
             {
@@ -94,7 +103,7 @@ class EstimationService:
                 "reason_code": (
                     "not_accepted"
                     if reading.acceptance_status != "ACCEPTED"
-                    else "invalid_observation"
+                    else selected.excluded.get(reading.pk, "invalid_observation")
                 ),
             }
             for reading in all_readings
@@ -165,10 +174,16 @@ class EstimationService:
 
         # 6. PERSIST IMMUTABLE RESULT
         with transaction.atomic():
+            lock_stores([tank_mapping.store_id])
             locked_mapping = StoreTankMapping.objects.select_for_update().get(
                 pk=tank_mapping.pk
             )
-            if locked_mapping.profile_version != resolution.profile_version:
+            if (
+                locked_mapping.profile_version != resolution.profile_version
+                or (locked_mapping.store_id, locked_mapping.tank_index, locked_mapping.fuel_type, locked_mapping.tank_type_id)
+                != (tank_mapping.store_id, tank_mapping.tank_index, tank_mapping.fuel_type, tank_mapping.tank_type_id)
+                or evidence_snapshot(readings.all()) != evidence_snapshot(all_readings)
+            ):
                 logger.warning(
                     "ESTIMATION_STALE_PROFILE",
                     extra={
@@ -275,6 +290,8 @@ class EstimationService:
         total_capacity,
         observations,
         latest_uploaded_at=None,
+        *,
+        reading_ids=None,
     ) -> Optional[VirtualTankEstimation]:
         """
         Executes estimation for a virtual tank and persists the result.
@@ -372,6 +389,11 @@ class EstimationService:
             total_capacity_gallons=total_capacity,
         )
         with transaction.atomic():
+            lock_stores([store.pk])
+            if reading_ids is not None:
+                current = select_observations(accepted_readings(store.pk, tank_index, fuel_key))
+                if current.latest_conflicts or tuple(row.pk for row in current.readings) != reading_ids:
+                    return None
             VirtualTankEstimation.objects.filter(
                 store=store,
                 fuel_type=fuel_key,

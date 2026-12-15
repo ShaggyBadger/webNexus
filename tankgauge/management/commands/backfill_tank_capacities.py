@@ -1,15 +1,13 @@
-from decimal import Decimal
-
 from django.core.management.base import BaseCommand
 from django.db import transaction
-from django.db.models import F
 
-from atg.models import VeederReading
+from atg.services.evidence_refresh import lock_stores
+from tankgauge.logic.capacity_resolution import CapacityResolutionService
 from tankgauge.models import StoreTankMapping, TankCapacityProfileHistory
 
 
 class Command(BaseCommand):
-    help = "Preview or apply legacy Gross + Ullage capacity profiles."
+    help = "Preview or apply provisional capacity profiles from Veeder evidence."
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true")
@@ -23,55 +21,48 @@ class Command(BaseCommand):
             mappings = mappings.filter(store__store_num=options["store"])
 
         changed = skipped = unresolved = 0
+        resolver = CapacityResolutionService()
         for mapping in mappings:
             if mapping.physical_capacity_gallons is not None:
                 skipped += 1
                 continue
 
-            reading = (
-                VeederReading.objects.filter(
-                    batch__store_id=mapping.store_id,
-                    tank_index=mapping.tank_index,
-                    acceptance_status="ACCEPTED",
-                )
-                .filter(fuel_type__name__iexact=mapping.fuel_type)
-                .order_by(
-                    F("batch__ticket_timestamp").desc(nulls_last=True),
-                    F("batch__uploaded_at").desc(nulls_last=True),
-                    F("created_at").desc(nulls_last=True),
-                    F("id").desc(nulls_last=True),
-                )
-                .first()
-            )
-            if reading is None:
+            selected = resolver.mapping_observations(mapping)
+            resolution = resolver.resolve_observations(selected, mapping)
+            if not resolution.usable:
                 unresolved += 1
                 self.stdout.write(
                     f"UNRESOLVED store={mapping.store.store_num} tank={mapping.tank_index}"
                 )
                 continue
 
-            baseline = Decimal(reading.volume) + Decimal(reading.ullage)
-            if baseline <= 0:
-                unresolved += 1
-                continue
-
+            reading = selected.latest
+            baseline = resolution.physical_capacity_gallons
             changed += 1
             self.stdout.write(
                 f"{'APPLY' if options['apply'] else 'PREVIEW'} "
                 f"store={mapping.store.store_num} tank={mapping.tank_index} "
                 f"capacity={baseline} endpoint={reading.ullage_endpoint_gallons} "
                 f"printed_capacity={reading.printed_physical_capacity_gallons} "
-                f"source=LEGACY_ASSUMED"
+                f"source={resolution.authority}"
             )
             if options["apply"]:
                 with transaction.atomic():
+                    lock_stores([mapping.store_id])
+                    locked = StoreTankMapping.objects.select_for_update().get(pk=mapping.pk)
+                    current = resolver.resolve_observations(resolver.mapping_observations(locked), locked)
+                    if locked.profile_version != mapping.profile_version or locked.physical_capacity_gallons is not None or current != resolution:
+                        changed -= 1
+                        skipped += 1
+                        continue
+                    mapping = locked
+                    previous_basis = mapping.ullage_endpoint_percent_exact
                     mapping.profile_version += 1
                     mapping.physical_capacity_gallons = baseline
-                    mapping.capacity_source = "LEGACY_ASSUMED"
+                    mapping.capacity_source = resolution.authority
                     mapping.profile_status = "LEGACY_UNVERIFIED"
                     mapping.capacity_verified = False
-                    # A legacy endpoint cannot prove its 90/95/100 basis.
-                    mapping.ullage_endpoint_percent_exact = None
+                    mapping.ullage_endpoint_percent_exact = resolution.ullage_endpoint_percent_exact
                     mapping.save(
                         update_fields=[
                             "physical_capacity_gallons",
@@ -90,8 +81,9 @@ class Command(BaseCommand):
                         new_capacity_gallons=baseline,
                         new_verified=False,
                         new_source="LEGACY_ASSUMED",
-                        new_basis_percent=None,
-                        reason="One-time legacy Gross + Ullage capacity backfill",
+                        previous_basis_percent=previous_basis,
+                        new_basis_percent=mapping.ullage_endpoint_percent_exact,
+                        reason="Provisional Veeder capacity backfill",
                         actor_type="COMMAND",
                         source_evidence_ids=[str(reading.id)],
                     )

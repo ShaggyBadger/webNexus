@@ -91,7 +91,10 @@ def _veeder_limits(mapping) -> dict:
     # Until the one-time profile backfill runs, preserve the existing behavior
     # for legacy mappings by using fitted geometry when no explicit profile
     # capacity exists. Once a profile value is present, it is authoritative.
-    has_explicit_profile_capacity = mapping.physical_capacity_gallons is not None
+    has_explicit_profile_capacity = capacity_resolution.usable and (
+        mapping.physical_capacity_gallons is not None
+        or capacity_resolution.authority in {"VEEDER_EXPLICIT_SELECTED", "VEEDER_DERIVED_SELECTED"}
+    )
     capacity_gallons = (
         int(round(capacity_resolution.physical_capacity_gallons))
         if has_explicit_profile_capacity
@@ -121,7 +124,10 @@ def resolve_tank_limits(mapping) -> dict:
     from .veeder_source_policy import VeederSourcePolicy
 
     if VeederSourcePolicy.store_has_readings(mapping.store):
-        return _veeder_limits(mapping)
+        limits = _veeder_limits(mapping)
+        if mapping.capacity_verified and mapping.physical_capacity_gallons:
+            limits["capacity_gallons"] = float(mapping.physical_capacity_gallons)
+        return limits
 
     official = _official_limits(mapping)
     veeder = _veeder_limits(mapping)
@@ -138,6 +144,8 @@ def resolve_tank_limits(mapping) -> dict:
         if primary["capacity_gallons"] is not None
         else secondary["capacity_gallons"]
     )
+    if mapping.capacity_verified and mapping.physical_capacity_gallons:
+        capacity_gallons = float(mapping.physical_capacity_gallons)
     max_depth_inches = (
         primary["max_depth_inches"]
         if primary["max_depth_inches"] is not None

@@ -1,6 +1,7 @@
 import logging
 
 from atg.models import VeederReading
+from atg.services.observations import latest_first
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
@@ -93,8 +94,9 @@ class EstimationHealthAPIView(APIView):
             batch__store=mapping.store,
             tank_index=mapping.tank_index,
             fuel_type__name__iexact=mapping.fuel_type,
+            acceptance_status="ACCEPTED",
         ).select_related("batch")
-        latest_reading = reading_qs.order_by("-batch__uploaded_at").first()
+        latest_reading = latest_first(reading_qs).first()
 
         return drf_success_response(
             data={
@@ -125,8 +127,9 @@ class EstimationHealthAPIView(APIView):
             batch__store=store,
             tank_index=tank_index,
             fuel_type__name__iexact=fuel_type,
+            acceptance_status="ACCEPTED",
         ).select_related("batch")
-        latest_reading = reading_qs.order_by("-batch__uploaded_at").first()
+        latest_reading = latest_first(reading_qs).first()
 
         return drf_success_response(
             data={
